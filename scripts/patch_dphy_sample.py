@@ -61,7 +61,7 @@ void s3pro_dphy_sample_20(void)
 			 k, INREG32(&DSI_REG[0]->DSI_STATE_DBG0),
 			 INREG32(&DSI_REG[0]->DSI_STATE_DBG1),
 			 INREG32(&DSI_REG[0]->DSI_START));
-		MDELAY(1);
+		mdelay(1);
 	}
 	pr_alert("[S3PRO_DPHY_SAMPLE] done (20 samples, 20ms > 1 frame)\\n");
 }
