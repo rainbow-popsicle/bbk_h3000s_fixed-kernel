@@ -83,11 +83,15 @@ NEW_CALL_WAKEUP = (
 
 # 1c) extern 声明（ddp_dsi.c 里 s3pro_sleep_probe 定义在 s3pro_dsi_regs 之前，
 #     但 power_on 在更前面，所以要前向声明）
-ANCHOR_FWD = "int MIPITX_IsEnabled(DISP_MODULE_ENUM module, cmdqRecHandle cmdq)"
+ANCHOR_FWD = "DSI_STATUS DSI_SleepOut(DISP_MODULE_ENUM module, cmdqRecHandle cmdq)"
 NEW_FWD = (
-    "void s3pro_sleep_probe(const char *tag);  /* S3PRO_SLEEP_PROBE 前向声明 */\n"
+    "/* S3PRO_SLEEP_PROBE 前向声明：DSI_Wakeup 在变量定义之前使用，\n"
+    " * 少一个声明就是 -Werror=undeclared 编译失败（CI 实测踩过）。\n"
+    " * 锚点用 DSI_SleepOut 定义（在 DSI_Wakeup 之前），不能用 MIPITX_IsEnabled（在其后）。 */\n"
+    "extern int s3pro_wakeup_delay;\n"
+    "void s3pro_sleep_probe(const char *tag);\n"
     "\n"
-    "int MIPITX_IsEnabled(DISP_MODULE_ENUM module, cmdqRecHandle cmdq)"
+    "DSI_STATUS DSI_SleepOut(DISP_MODULE_ENUM module, cmdqRecHandle cmdq)"
 )
 
 # 2) 全局变量 + 打印函数，插在 s3pro_dsi_regs 之前
@@ -220,7 +224,10 @@ def main():
         "保留原 mdelay(1) 分支": "mdelay(1);" in t_dsi,
         "pr_alert tag": "[S3PRO_SLEEP]" in t_dsi,
         "★ 探针有调用点": 's3pro_sleep_probe("after_wakeup")' in t_dsi,
-        "★ 有前向声明": "void s3pro_sleep_probe(const char *tag);" in t_dsi,
+        "★ 有前向声明(函数)": "void s3pro_sleep_probe(const char *tag);" in t_dsi,
+        "★ 有前向声明(变量)": "extern int s3pro_wakeup_delay;" in t_dsi,
+        "★ 变量声明在Wakeup之前": (t_dsi.find("extern int s3pro_wakeup_delay;") > 0 and
+                              t_dsi.find("extern int s3pro_wakeup_delay;") < t_dsi.find("DSI_STATUS DSI_Wakeup(")),
         "只用小写 mdelay": "MDELAY(" not in t_dsi,
         "ddp_dsi.c 花括号": t_dsi.count("{") == t_dsi.count("}"),
     }
