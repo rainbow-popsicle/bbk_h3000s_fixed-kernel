@@ -88,7 +88,7 @@ for s in \
     patch_disp_debug.py patch_resume_order.py patch_resume_no_wait_token.py patch_vdo_eof_event.py patch_no_stop_loop.py patch_lcm_trace.py patch_lcm_readid.py patch_lcm_regulator.py \
     patch_dimming_cmdmode.py patch_dimming_early.py patch_rst_new.py patch_stock_timing.py patch_lab_push.py \
     patch_lk_replay.py \
-    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py \
+    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -789,6 +789,18 @@ else
     echo "跳过 dsi_start module 打点（DSI_START_PROBE=${DSI_START_PROBE:-1}）"
 fi
 
+# ★诊断：lcm_resume 推表前连续 20 次采样 D-PHY 状态（1ms 间隔，20ms>16.67ms帧周期）
+#   区分"timing 没跑(A)"vs"timing 在跑(B)"vs"卡在HS(C)"——8ms采样拿不到HS→LP→HS跳变。
+#   判据: HS→LP→HS跳变→B(查表/VM_CMD); 全LP-01→A(更晚推表); 全HS无跳变→C(burst配置)。
+#   读 DSI_START 而非 INTSTA(后者可能读清 CMD_DONE 标志,破坏后续推表)。纯打印不改逻辑。
+#   日志 tag: [S3PRO_DPHY_SAMPLE]。刷机后: adb shell dmesg | grep S3PRO_DPHY_SAMPLE
+if [ "${DPHY_SAMPLE:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dphy_sample.py" ]; then
+    echo "--- 连续采样 D-PHY 状态（S3PRO_DPHY_SAMPLE）---"
+    "$PY" "$ROOT/scripts/patch_dphy_sample.py" . || die "D-PHY 采样打点失败"
+else
+    echo "跳过 D-PHY 采样（DPHY_SAMPLE=${DPHY_SAMPLE:-1}）"
+fi
+
 # ★★★ 让 suspend 不停 CMDQ trigger loop（默认开）—— 对齐 LOS 14.1
 #   LOS 14.1 的 primary_display_suspend @0x4a8e0c 全程不调用 _cmdq_stop_trigger_loop，
 #   trigger loop 一直活着；resume 后硬件产生 MUTEX0_STREAM_EOF(53)，链条自然接上。
@@ -1428,6 +1440,7 @@ CHECK_MARKS=""
 [ "${LCM_VGP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP"
 [ "${ULPS_WAKEUP_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${DSI_START_PROBE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_START_PROBE"
+[ "${DPHY_SAMPLE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_DPHY_SAMPLE"
 
 if [ -n "$CHECK_MARKS" ]; then
     echo "--- 验证补丁标记是否进入内核镜像 ---"
