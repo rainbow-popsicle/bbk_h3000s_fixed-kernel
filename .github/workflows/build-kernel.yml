@@ -77,10 +77,6 @@ on:
         description: '★诊断采样：lcm_resume 推表前连续 20 次读 DSI_STATE_DBG0/DBG1（1ms 间隔，20ms>16.67ms帧周期，必覆盖至少一次VFP），单次8ms采样拿不到HS→LP→HS跳变。判据: HS→LP→HS跳变→B(timing在跑,查表/VM_CMD); 全LP-01→A(timing没跑,更晚推表); 全HS无跳变→C(卡在HS,查burst)。读DSI_START而非INTSTA(避免读清CMD_DONE破坏后续推表)。纯打印不改逻辑。刷机后: adb shell dmesg | grep S3PRO_DPHY_SAMPLE（默认开。若刷机后亮了,需另建"只有MDELAY20不采样"对照组区分观察者效应）'
         type: boolean
         default: true
-      dsi_reset_mode:
-        description: '★验证 DPHY_RESET 紧跟 SleepOut：power_on 里 Wakeup->EnableClk->DSI_Reset(DSI_RESET+DPHY_RESET) 无延时。唤醒后 hs_tx=1(LP-01)/read_id ret=0/0x0A=0x00，健康态 4(HS-0)/ret=1/0x9C。五模式在线切换: 0=原样(默认基线) 1=delay10 2=skip全部 3=★只skip DPHY_RESET(分离因果) 4=delay120(t8=6帧)。判据以 read_id ret 为主(hs_tx 相位依赖不可单用)，trig=0x440 为辅。因果: mode3有效→DPHY_RESET确证; mode3无效但mode2有效→是DSI_RESET。刷机后先 echo 0 确认黑屏复现，再测 1/2/3/4。dmesg | grep S3PRO_RESET_MODE（默认开）'
-        type: boolean
-        default: true
       lcm_init_table:
         description: '★★核心：让 lcm_init 做三级选表+推表（vendor id / pio89 电平 → 23/109 项），对齐 LOS 14.1；开机时 kernel 就推表而不是全靠 LK（默认开）'
         type: boolean
@@ -168,7 +164,6 @@ jobs:
           ULPS_WAKEUP_FIX: ${{ (inputs.ulps_wakeup_fix && '1') || '0' }}
           DSI_START_PROBE: ${{ (inputs.dsi_start_probe && '1') || '0' }}
           DPHY_SAMPLE: ${{ (inputs.dphy_sample && '1') || '0' }}
-      DSI_RESET_MODE: ${{ (inputs.dsi_reset_mode && '1') || '0' }}
           LCM_INIT_TABLE: ${{ (inputs.lcm_init_table && '1') || '0' }}
           LAB_PUSH: ${{ (inputs.lab_push && '1') || '0' }}
           LK_REPLAY: ${{ (inputs.lk_replay && '1') || '0' }}
