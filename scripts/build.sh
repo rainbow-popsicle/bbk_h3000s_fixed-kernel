@@ -88,7 +88,7 @@ for s in \
     patch_disp_debug.py patch_resume_order.py patch_resume_no_wait_token.py patch_vdo_eof_event.py patch_no_stop_loop.py patch_lcm_trace.py patch_lcm_readid.py patch_lcm_regulator.py \
     patch_dimming_cmdmode.py patch_dimming_early.py patch_rst_new.py patch_stock_timing.py patch_lab_push.py \
     patch_lk_replay.py \
-    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py \
+    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py patch_dsi_reset_mode.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -801,6 +801,20 @@ else
     echo "跳过 D-PHY 采样（DPHY_SAMPLE=${DPHY_SAMPLE:-1}）"
 fi
 
+# ★ 验证 DPHY_RESET 紧跟 SleepOut 是否打断 D-PHY 状态机（2026-11-28）
+#   实测: 唤醒后 hs_tx=1(LP-01)、read_id ret=0；健康态 hs_tx=4(HS-0)、ret=1
+#   power_on 顺序: ... DSI_Wakeup -> DSI_EnableClk -> DSI_Reset(含 DPHY_RESET)
+#   MTK 自己在 ddp_dsi_config 里注释掉了 DSI_Reset(行 2999)，说明 reset 时机敏感。
+#   三模式（debugfs /sys/kernel/debug/s3pro_reset_mode 在线切换）:
+#     0=原样  1=reset 前等 10ms（默认，最有希望）  2=跳过 reset
+#   判据: 模式 1/2 下 hs_tx 从 1 变 4 且 read_id ret=1 -> 确认 DPHY_RESET 是因
+if [ "${DSI_RESET_MODE:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dsi_reset_mode.py" ]; then
+    echo "--- DPHY_RESET 时序验证（S3PRO_RESET_MODE）---"
+    "$PY" "$ROOT/scripts/patch_dsi_reset_mode.py" . || die "DPHY_RESET 时序补丁失败"
+else
+    echo "跳过 DPHY_RESET 时序验证（DSI_RESET_MODE=${DSI_RESET_MODE:-1}）"
+fi
+
 # ★★★ 让 suspend 不停 CMDQ trigger loop（默认开）—— 对齐 LOS 14.1
 #   LOS 14.1 的 primary_display_suspend @0x4a8e0c 全程不调用 _cmdq_stop_trigger_loop，
 #   trigger loop 一直活着；resume 后硬件产生 MUTEX0_STREAM_EOF(53)，链条自然接上。
@@ -1441,6 +1455,7 @@ CHECK_MARKS=""
 [ "${ULPS_WAKEUP_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${DSI_START_PROBE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_START_PROBE"
 [ "${DPHY_SAMPLE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_DPHY_SAMPLE"
+[ "${DSI_RESET_MODE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESET_MODE"
 
 if [ -n "$CHECK_MARKS" ]; then
     echo "--- 验证补丁标记是否进入内核镜像 ---"
