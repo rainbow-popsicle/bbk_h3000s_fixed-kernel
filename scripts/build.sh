@@ -88,7 +88,7 @@ for s in \
     patch_disp_debug.py patch_resume_order.py patch_resume_no_wait_token.py patch_vdo_eof_event.py patch_no_stop_loop.py patch_lcm_trace.py patch_lcm_readid.py patch_lcm_regulator.py \
     patch_dimming_cmdmode.py patch_dimming_early.py patch_rst_new.py patch_stock_timing.py patch_lab_push.py \
     patch_lk_replay.py \
-    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py patch_dsi_reset_mode.py \
+    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py patch_dsi_reset_mode.py patch_dsi_sleep_probe.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -815,6 +815,21 @@ else
     echo "跳过 DPHY_RESET 时序验证（DSI_RESET_MODE=${DSI_RESET_MODE:-1}）"
 fi
 
+# ★ 验证 ULPS 退出握手是否完成（2026-11-28）
+#   源码: DSI_Wakeup 里 SLEEPOUT_START 0->1 -> mdelay(1) -> 0 -> SLEEP_MODE=0
+#   规格书 t8 要求 sleep-out 后保持 6 帧(~100ms)，而这里只等 1ms。
+#   位域: DSI_MODE_CTRL.SLEEP_MODE=bit20, DSI_INT_STATUS.SLEEPOUT_DONE=bit6,
+#         DSI_START.SLEEPOUT_START=bit2（注意 dsi_start 的 bit16 是 VM_CMD_START）
+#   打印 tag: [S3PRO_SLEEP]；延时可用 debugfs /sys/kernel/debug/s3pro_wakeup_delay 调
+#   判据: 唤醒后 SLEEP_MODE=1 或 SLEEPOUT_DONE=0 -> 握手没完成（找到根因）
+#         调大延时后变成 0/1 -> 就是等得不够久，固化
+if [ "${DSI_SLEEP_PROBE:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dsi_sleep_probe.py" ]; then
+    echo "--- ULPS 退出握手探针（S3PRO_SLEEP_PROBE）---"
+    "$PY" "$ROOT/scripts/patch_dsi_sleep_probe.py" . || die "ULPS 握手探针补丁失败"
+else
+    echo "跳过 ULPS 握手探针（DSI_SLEEP_PROBE=${DSI_SLEEP_PROBE:-1}）"
+fi
+
 # ★★★ 让 suspend 不停 CMDQ trigger loop（默认开）—— 对齐 LOS 14.1
 #   LOS 14.1 的 primary_display_suspend @0x4a8e0c 全程不调用 _cmdq_stop_trigger_loop，
 #   trigger loop 一直活着；resume 后硬件产生 MUTEX0_STREAM_EOF(53)，链条自然接上。
@@ -1456,6 +1471,7 @@ CHECK_MARKS=""
 [ "${DSI_START_PROBE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_START_PROBE"
 [ "${DPHY_SAMPLE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_DPHY_SAMPLE"
 [ "${DSI_RESET_MODE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESET_MODE"
+[ "${DSI_SLEEP_PROBE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SLEEP_PROBE"
 
 if [ -n "$CHECK_MARKS" ]; then
     echo "--- 验证补丁标记是否进入内核镜像 ---"
