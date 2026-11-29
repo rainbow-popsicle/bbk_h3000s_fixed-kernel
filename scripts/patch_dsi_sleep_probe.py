@@ -42,8 +42,8 @@ DSI_MODE_CTRL_REG  : MODE=bit0-1, SLEEP_MODE=bit20
                                        也可能已被中断处理清成 0，不能单独当根因）
     SLEEPOUT_START after_wakeup=0    → 预期值！此位是脉冲（0→1→mdelay→0），
                                        函数返回时本就是 0，不能证明握手没发生
-    主判据 = SLEEP_MODE + read_id ret/trig（面板侧真实响应）
-    三态健康仍黑 → 只能说【控制器侧 ULPS 排除】，面板侧 ULPS 仍需 BTA 验证，
+    主判据 = SLEEPOUT_DONE（握手回执）+ read_id ret/RD_RDY/CMD_DONE（面板侧响应）
+    SLEEPOUT_DONE=1 但黑 → 硬件握手完成，问题在推表/骨架；=0 → 握手未完成
                     转 D-PHY/LK 初始化或骨架，但不要断言 ULPS 完全排除
 
 注意：读 DSI_INTSTA.SLEEPOUT_DONE 可能有读清副作用，本探针只读一次、用于诊断。
@@ -65,9 +65,20 @@ ANCHOR_WAKEUP = (
 )
 NEW_WAKEUP = (
     "\t\tDSI_OUTREGBIT(cmdq, DSI_START_REG, DSI_REG[i]->DSI_START, SLEEPOUT_START, 1);\n"
-    "\t\t/* S3PRO_SLEEP_PROBE: 验证 SLEEPOUT_START 硬件电气握手是否充分(us级)。\n"
-    "\t\t * 注意这不是规格书 t8 的 6 帧——那靠视频流持续运行(trigger loop)，\n"
-    "\t\t * mdelay 空等不产生帧。默认保持 1（不改行为），可用 debugfs 调大。 */\n"
+    "\t\t/* S3PRO_SLEEP_PROBE: ★ 唯一硬件回执 = DSI_INTSTAT.SLEEPOUT_DONE(bit6)。\n"
+    "\t\t * 必须在本行（SLEEPOUT_START=1）之后、等够硬件握手时间内读取；\n"
+    "\t\t * 函数返回后再读或读 SLEEP_MODE 都是循环论证（后者是 CPU 自己写的影子值）。\n"
+    "\t\t * SLEEPOUT_DONE 是硬件置位（INTEN=0 也会置位），但可能读清，故只读一次。\n"
+    "\t\t * 采到 1 -> 握手完成；采到 0 -> 未完成（或窗口不够）。 */\n"
+    "\t\t{\n"
+    "\t\t\tunsigned int hs_st, hs_is;\n"
+    "\t\t\tudelay(500);\n"
+    "\t\t\ths_is = INREG32(&DSI_REG[i]->DSI_INTSTA);\n"
+    "\t\t\ths_st = INREG32(&DSI_REG[i]->DSI_START);\n"
+    "\t\t\tpr_alert(\"[S3PRO_SLEEP_PROBE] handshake dsi%d intsta=%08x SLEEPOUT_DONE=%u "
+    "start=%08x SLEEPOUT_START=%u (sampled 500us after trigger)\\n\",\n"
+    "\t\t\t\t i, hs_is, (hs_is >> 6) & 0x1, hs_st, (hs_st >> 2) & 0x1);\n"
+    "\t\t}\n"
     "\t\tif (s3pro_wakeup_delay > 1)\n"
     "\t\t\tmdelay(s3pro_wakeup_delay);\n"
     "\t\telse\n"
@@ -104,7 +115,7 @@ DECL = (
     "int s3pro_wakeup_delay = 1;\n"
     "\n"
     "/* S3PRO_SLEEP_PROBE: 打印 ULPS 退出的关键位（【控制器侧】状态，非面板侧）。\n"
-    " *   DSI_MODE_CTRL.SLEEP_MODE(bit20)  = 1 表示控制器还在 sleep（硬证据）\n"
+    " *   DSI_MODE_CTRL.SLEEP_MODE(bit20)  = ⚠️ CPU 自己写的影子值，**不能**当硬件回执\n"
     " *   DSI_INTSTA.SLEEPOUT_DONE(bit6)   = 中断状态位，可能读清；健康态稳定后\n"
     " *                                      也可能已被清 0，仅作参考，需配合 INTEN\n"
     " *   DSI_START.SLEEPOUT_START(bit2)   = 脉冲位(0→1→mdelay→0)，after_wakeup\n"

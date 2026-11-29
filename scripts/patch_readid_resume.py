@@ -110,30 +110,50 @@ def main():
         print("  已打过 %s，跳过" % MARK)
         return 0
 
-    counts = {
+    must = {
         "resume 插入点": t_pd.count(ANCHOR_CALL),
         "include 锚点": t_pd.count(ANCHOR_INC),
+    }
+    opt = {
         "dentry": t_pd.count(ANCHOR_DENT),
         "debugfs 节点": t_pd.count(ANCHOR_NODE),
     }
-    print("  锚点匹配: %s" % ", ".join("%s=%d" % (k, v) for k, v in counts.items()))
-    for k, v in counts.items():
+    print("  必备锚点: %s" % ", ".join("%s=%d" % (k, v) for k, v in must.items()))
+    print("  可选锚点: %s" % ", ".join("%s=%d" % (k, v) for k, v in opt.items()))
+    for k, v in must.items():
         if v != 1:
-            print("!! 锚点 %s 匹配 %d 次（应为 1），中止" % (k, v))
+            print("!! 必备锚点 %s 匹配 %d 次（应为 1），中止" % (k, v))
             return 1
+    have_node = all(v == 1 for v in opt.values())
+    if not have_node:
+        print("  !! primary_display.c 无 disp_debug 的 debugfs 锚点 -> 用独立初始化（不依赖节点）")
 
     t_pd = t_pd.replace(ANCHOR_INC, NEW_INC, 1)
     t_pd = t_pd.replace(ANCHOR_CALL, NEW_CALL, 1)
-    t_pd = t_pd.replace(ANCHOR_DENT, NEW_DENT, 1)
-    t_pd = t_pd.replace(ANCHOR_NODE, NEW_NODE, 1)
-    print("  primary_display.c: 加 extern + 变量 + resume 回读 + debugfs 节点")
+    if have_node:
+        t_pd = t_pd.replace(ANCHOR_DENT, NEW_DENT, 1)
+        t_pd = t_pd.replace(ANCHOR_NODE, NEW_NODE, 1)
+        print("  primary_display.c: 加 extern + 变量 + resume 回读 + debugfs 节点")
+    else:
+        # fallback：在 primary_display_resume 里首次调用时自行创建节点
+        fb_anchor = '\tif (s3pro_readid_on_resume) {\n'
+        fb_new = (
+            '\tif (s3pro_readid_on_resume) {\n'
+            '\t\tstatic struct dentry *d;  /* S3PRO_READID_RESUME fallback */\n'
+            '\t\tif (d == NULL)\n'
+            '\t\t\td = debugfs_create_u32("s3pro_readid_on_resume", 0644,\n'
+            '\t\t\t\t\t\t   NULL, (u32 *)&s3pro_readid_on_resume);\n'
+        )
+        t_pd = t_pd.replace(fb_anchor, fb_new, 1)
+        print("  primary_display.c: 加 extern + 变量 + resume 回读 + 独立 debugfs 初始化")
 
     # ★ 必须限定在 primary_display_resume 函数体内搜索：
     #   全局 find() 会命中 suspend 或其他函数里的同名调用（实测 _cmdq_start_trigger_loop
     #   第一次出现在偏移 55813，属于别的函数），导致顺序判断误判。
-    fn_start = t_pd.find("int primary_display_resume(struct disp_handle *pgc)")
+    # 真实签名是 int primary_display_resume(void)（pgc 是文件级全局，不是参数）
+    fn_start = t_pd.find("int primary_display_resume(void)")
     if fn_start < 0:
-        fn_start = t_pd.find("primary_display_resume(struct disp_handle *pgc)")
+        fn_start = t_pd.find("primary_display_resume(void)")
     fn_body = t_pd[fn_start:] if fn_start >= 0 else ""
     # 截到下一个顶层函数定义（\n}\n 之后紧跟非缩进行）
     import re as _re
@@ -157,7 +177,7 @@ def main():
         "★ 在 trigger loop 之前": 0 < i_call < i_loop,
         "★ 在 disp_lcm_resume（推表）之前": 0 < i_call < i_resume,
         "★ 在 dpmgr_path_start（video 启动）之前": 0 < i_call < i_start,
-        "debugfs 节点": 'debugfs_create_u32("s3pro_readid_on_resume"' in t_pd,
+        "debugfs 节点或独立初始化": 's3pro_readid_on_resume"' in t_pd,
         "花括号平衡": t_pd.count("{") == t_pd.count("}"),
     }
     print()
