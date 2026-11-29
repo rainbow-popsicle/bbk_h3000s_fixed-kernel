@@ -88,7 +88,7 @@ for s in \
     patch_disp_debug.py patch_resume_order.py patch_resume_no_wait_token.py patch_vdo_eof_event.py patch_no_stop_loop.py patch_lcm_trace.py patch_lcm_readid.py patch_lcm_regulator.py \
     patch_dimming_cmdmode.py patch_dimming_early.py patch_rst_new.py patch_stock_timing.py patch_lab_push.py \
     patch_lk_replay.py \
-    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py patch_dsi_reset_mode.py patch_dsi_sleep_probe.py \
+    patch_video_kick.py patch_vmcmd.py patch_ulps_wakeup.py patch_dsi_start_probe.py patch_dphy_sample.py patch_dsi_reset_mode.py patch_dsi_sleep_probe.py patch_readid_resume.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -830,6 +830,22 @@ else
     echo "跳过 ULPS 握手探针（DSI_SLEEP_PROBE=${DSI_SLEEP_PROBE:-1}）"
 fi
 
+# ★ 修复 read_id 的 CMDQ 风暴 + 拿到「唤醒后、推表前」的面板状态（2026-11-29）
+#   上一版错误: 放在 suspend 里 -> 读到的是「熄屏前健康态」，不是黑屏态（方法论错）
+#   正确位置: primary_display_resume 里，dpmgr_path_power_on 之后、
+#             _cmdq_start_trigger_loop 之前、disp_lcm_resume 之前
+#   窗口性质: 面板已收到 SleepOut/Wakeup；CMDQ 空闲(裸写 MODE 不会 78+ 次 timeout)；
+#             video timing 未跑；面板处于「唤醒后、推表前」
+#   判据补充: read_reg_v2 ret=0 有歧义，需配合 DSI_INTSTA：
+#             CMD_DONE=1 RD_RDY=0 -> 命令发了面板没回（面板侧问题）
+#             CMD_DONE=0 RD_RDY=0 -> 命令没发出去（通道问题，不能怪面板）
+if [ "${READID_RESUME:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_readid_resume.py" ]; then
+    echo "--- 唤醒回读：resume 里读面板状态（S3PRO_READID_RESUME）---"
+    "$PY" "$ROOT/scripts/patch_readid_resume.py" . || die "唤醒回读补丁失败"
+else
+    echo "跳过唤醒回读（READID_RESUME=${READID_RESUME:-1}）"
+fi
+
 # ★★★ 让 suspend 不停 CMDQ trigger loop（默认开）—— 对齐 LOS 14.1
 #   LOS 14.1 的 primary_display_suspend @0x4a8e0c 全程不调用 _cmdq_stop_trigger_loop，
 #   trigger loop 一直活着；resume 后硬件产生 MUTEX0_STREAM_EOF(53)，链条自然接上。
@@ -1472,6 +1488,7 @@ CHECK_MARKS=""
 [ "${DPHY_SAMPLE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_DPHY_SAMPLE"
 [ "${DSI_RESET_MODE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESET_MODE"
 [ "${DSI_SLEEP_PROBE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SLEEP_PROBE"
+[ "${READID_RESUME:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_READID_RESUME"
 
 if [ -n "$CHECK_MARKS" ]; then
     echo "--- 验证补丁标记是否进入内核镜像 ---"
