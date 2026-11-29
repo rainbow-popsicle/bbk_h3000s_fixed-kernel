@@ -30,7 +30,7 @@ DSI_MODE_CTRL_REG  : MODE=bit0-1, SLEEP_MODE=bit20
       SLEEPOUT_START(bit2) 从未被观测过。
 
 === 本补丁做两件事 ===
-1. 打印三个关键位（tag [S3PRO_SLEEP]）：
+1. 打印三个关键位（tag [S3PRO_SLEEP_PROBE]）：
       mode_ctrl 的 SLEEP_MODE、intsta 的 SLEEPOUT_DONE、start 的 SLEEPOUT_START
    → 直接回答「面板退没退出 ULPS」
 2. 把 DSI_Wakeup 里的 mdelay(1) 改成可调（默认 1，可用 debugfs 改 0/10/50/100/120）
@@ -123,7 +123,7 @@ DECL = (
     "\n"
     "\t\t/* SLEEPOUT_DONE 是中断状态位(可能读清)，配合 INTEN 判读；\n"
     "\t\t * SLEEPOUT_START 是脉冲位，after_wakeup=0 为预期，不作判据。 */\n"
-    "\t\tpr_alert(\"[S3PRO_SLEEP] %s dsi%d mode_ctrl=%08x MODE=%u SLEEP_MODE=%u | "
+    "\t\tpr_alert(\"[S3PRO_SLEEP_PROBE] %s dsi%d mode_ctrl=%08x MODE=%u SLEEP_MODE=%u | "
     "intsta=%08x SLEEPOUT_DONE=%u inten=%08x DONE_EN=%u | "
     "start=%08x SLEEPOUT_START=%u(pulse)\\n\",\n"
     "\t\t\t tag, i, mc, (mc >> 0) & 0x3, (mc >> 20) & 0x1,\n"
@@ -222,8 +222,9 @@ def main():
         "打印 SLEEPOUT_START": "SLEEPOUT_START=%u" in t_dsi,
         "Wakeup 里用了变量": "s3pro_wakeup_delay > 1" in t_dsi,
         "保留原 mdelay(1) 分支": "mdelay(1);" in t_dsi,
-        "pr_alert tag": "[S3PRO_SLEEP]" in t_dsi,
+        "pr_alert tag": "[S3PRO_SLEEP_PROBE]" in t_dsi,
         "★ 探针有调用点": 's3pro_sleep_probe("after_wakeup")' in t_dsi,
+        "★ MARK 在 pr_alert 里（保证进镜像）": 'pr_alert("[S3PRO_SLEEP_PROBE]' in t_dsi,
         "★ 有前向声明(函数)": "void s3pro_sleep_probe(const char *tag);" in t_dsi,
         "★ 有前向声明(变量)": "extern int s3pro_wakeup_delay;" in t_dsi,
         "★ 变量声明在Wakeup之前": (t_dsi.find("extern int s3pro_wakeup_delay;") > 0 and
