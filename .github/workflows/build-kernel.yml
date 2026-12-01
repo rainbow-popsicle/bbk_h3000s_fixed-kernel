@@ -32,61 +32,8 @@ on:
         description: '只验证工具链/源码/配置，不编译（第一次接新树建议先跑）'
         type: boolean
         default: false
-      lcm_trace:
-        description: '面板推表诊断日志（pr_alert，查命令有没有发到面板；只加日志不改逻辑）'
-        type: boolean
-        default: false
-      lcm_readid:
-        description: '面板回读探针 mtk_lcm_s3pro_readback（切 CMD 后读 0x0A/0xDA/0xDB，读完切回）。用它可一刀切判断「面板到底还能不能通信」：0x0A 读回 0x9C=面板正常，0x00=面板没电/没初始化。黑屏排查期间建议保持开启（默认开）'
-        type: boolean
-        default: true
-
-      stock_timing:
-        description: '★★核心修复：时序 40/40/4/200/200 + PLL_CLOCK 500 + noncont_clock=1 + vertical_vfp_lp=0(禁 idle 动态帧率) + ufoe_enable=1(与 LOS 实测一致)，全部对齐 LOS 14.1 实测（默认开，务必保持开）'
-        type: boolean
-        default: true
-      resume_no_wait_token:
-        description: '★★★★核心：去掉 primary_display_resume 里 video mode 的 _cmdq_insert_wait_frame_done_token。LOS 14.1 的 resume(457 条反汇编)里这一调用 0 处，video 分支只调 dpmgr_path_trigger 就 start_loop；我们多插了一条「等事件 53」，而 DSI_START 已被清 0 → 53 永不来 → config 队列死锁（默认开）'
-        type: boolean
-        default: true
-      resume_order:
-        description: '★★★★核心：把 disp_lcm_resume 从 config 之后挪到 trigger 之后、start_trigger_loop 之前。实测 config 阶段 phylc=0（MIPI 时钟未开），原位置推表命令无通道被丢弃，面板收不到 sleep-out 停在 sleep-in 深睡；新位置三个约束同时满足（时钟已开 / 两个 is_busy 检查都在前 / loop 未启动）。需配合 cmd_mode_init=0，已一并改默认（默认开）'
-        type: boolean
-        default: true
-      lcm_vgp:
-        description: '★★★★对齐 LOS：面板 1.8V 改走 MT6397 的 VGP4 LDO。反编译 LOS 14.1 DTB 确认 /soc/lcm 的 reg-lcm-1v8-supply=<0x42> 指向 ldo_vgp4（regulator-name "vgp4"）；设备实测它一直 disabled，而驱动只拉 GPIO（经 sed 实际是 ENP/pio96），所以面板从没拿到 1.8V，TPS65132 升不出 VPOS/VNEG。LOS 的做法是 regulator_enable + 20ms / regulator_disable（默认开）'
-        type: boolean
-        default: true
-      no_stop_loop:
-        description: '★★★核心：让 primary_display_suspend 不再停 CMDQ trigger loop（LOS 14.1 逆向确认它不停）。停掉后 resume 重启的 loop 卡在 cmdqRecWait(MUTEX0_STREAM_EOF) 上死锁（默认开）'
-        type: boolean
-        default: true
-      vdo_eof_event:
-        description: '★★核心修复：video mode 下 trigger loop 启动时补发 MUTEX0_STREAM_EOF(event53)「第一推动」。MTK 源码 cmd mode 分支明写「第一次必须设 STREAM_EOF 否则卡死循环」，video 分支被 #if 0 关掉；LOS 因 suspend 不停 loop 无需此项。2026-11-27 实测确认根因：S3PRO_TRIGGER=0次 + trigger loop 永久等 event53 + D-PHY 停在 LP(1/1) + ESD recovery×5 死循环。注：11-25 的「无效」是第一版被 dpmgr_path_is_idle 挡住，已改无条件点火但未再验证；本项为改进版，默认开'
-        type: boolean
-        default: true
-      ulps_wakeup_fix:
-        description: '★★验证性修复：把 DSI_SleepOut 的 ULPS_WAKEUP 从 0x22E09 改成健康态实测值 0x23000。0x22E09 是 MTK 按 520MHz 算的，本机 PLL=500MHz；健康态(能亮)寄存器=0x23000、唤醒黑屏态=0x22e09，是逐寄存器 diff 中唯一独立于“无帧”的硬差异。LOS 内核无此值。刷机后若仍黑可关此项回退（默认开）'
-        type: boolean
-        default: true
-      dsi_start_probe:
-        description: '★诊断打点：在 ddp_dsi_start/stop 入口打印 module 参数（tag [S3PRO_START_PROBE]）。规格书确认面板是 8-lane 双 MIPI，实测健康态 dsi1 DUAL_EN=1/start=1、黑屏 DUAL_EN=0/start=0；DUAL_EN 置/清都绑定 module==DSIDUAL。打点用于确认唤醒时 start/stop 的 module 是否对称（区分 DUAL_EN 丢失候选 A/B）。刷机后: adb shell dmesg | grep S3PRO_START_PROBE（默认开，纯日志无副作用）'
-        type: boolean
-        default: true
-      dphy_sample:
-        description: '★诊断采样：lcm_resume 推表前连续 20 次读 DSI_STATE_DBG0/DBG1（1ms 间隔，20ms>16.67ms帧周期，必覆盖至少一次VFP），单次8ms采样拿不到HS→LP→HS跳变。判据: HS→LP→HS跳变→B(timing在跑,查表/VM_CMD); 全LP-01→A(timing没跑,更晚推表); 全HS无跳变→C(卡在HS,查burst)。读DSI_START而非INTSTA(避免读清CMD_DONE破坏后续推表)。纯打印不改逻辑。刷机后: adb shell dmesg | grep S3PRO_DPHY_SAMPLE（默认开。若刷机后亮了,需另建"只有MDELAY20不采样"对照组区分观察者效应）'
-        type: boolean
-        default: true
-      lcm_init_table:
-        description: '★★核心：让 lcm_init 做三级选表+推表（vendor id / pio89 电平 → 23/109 项），对齐 LOS 14.1；开机时 kernel 就推表而不是全靠 LK（默认开）'
-        type: boolean
-        default: true
-      lab_push:
-        description: '在线重推表实验台：刷机后 echo 0x9999/0x9998/0x9997 > fb_dispparam 可在线推表，免重刷（默认关）'
-        type: boolean
-        default: false
-      lk_replay:
-        description: '★时序实验台：debugfs 切 上电顺序(variant 0-4)/三个复位延时/vsn_dly/repeat/table/no_power，一次刷机做受控实验，改完下次熄屏唤醒即生效（默认开）'
+      skip_teardown:
+        description: '唯一的显示兜底：熄屏不拆管线（默认开）。拿到匹配源码前，这是唯一能正常显示的方案。'
         type: boolean
         default: true
 
@@ -153,20 +100,7 @@ jobs:
           KERNEL_TARGET: ${{ inputs.kernel_target || 'Image' }}
           TOOLCHAIN: ${{ inputs.toolchain || 'gcc49' }}
           DRY_RUN: ${{ (inputs.dry_run && '1') || '0' }}
-          LCM_TRACE: ${{ (inputs.lcm_trace && '1') || '0' }}
-          LCM_READID: ${{ (inputs.lcm_readid && '1') || '0' }}
-          STOCK_TIMING: ${{ (inputs.stock_timing && '1') || '0' }}
-          RESUME_NO_WAIT_TOKEN: ${{ (inputs.resume_no_wait_token && '1') || '0' }}
-          RESUME_ORDER: ${{ (inputs.resume_order && '1') || '0' }}
-          LCM_VGP: ${{ (inputs.lcm_vgp && '1') || '0' }}
-          NO_STOP_LOOP: ${{ (inputs.no_stop_loop && '1') || '0' }}
-          VDO_EOF_EVENT: ${{ (inputs.vdo_eof_event && '1') || '0' }}
-          ULPS_WAKEUP_FIX: ${{ (inputs.ulps_wakeup_fix && '1') || '0' }}
-          DSI_START_PROBE: ${{ (inputs.dsi_start_probe && '1') || '0' }}
-          DPHY_SAMPLE: ${{ (inputs.dphy_sample && '1') || '0' }}
-          LCM_INIT_TABLE: ${{ (inputs.lcm_init_table && '1') || '0' }}
-          LAB_PUSH: ${{ (inputs.lab_push && '1') || '0' }}
-          LK_REPLAY: ${{ (inputs.lk_replay && '1') || '0' }}
+          SKIP_TEARDOWN: ${{ (inputs.skip_teardown && '1') || '0' }}
         run: bash scripts/build.sh
 
       - name: 上传产物
