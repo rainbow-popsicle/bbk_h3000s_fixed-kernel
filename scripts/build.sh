@@ -734,8 +734,10 @@ fi
 #         Can not find MVA from VA → Cannot init driver
 #         → InitVideoDecodeHW failed → OMX error 0x80001005
 #         → ACodec 放弃 → VLC 回退软解 → PPT 卡顿
-#   要 A/B 验证时钟假设时，用 VCODEC_CLK_FIX=1 显式打开。
-if [ "${VCODEC_CLK_FIX:-0}" = "1" ]; then
+#   12-02 实测：设备内核(Sep25)不含此补丁；14.1 能播 4K 而 15.1 不能，
+#   OMX 库与驱动源码均相同，差异只能在内核运行态 —— 故默认打开验证。
+#   用 VCODEC_CLK_FIX=0 关闭（A/B 对照）。
+if [ "${VCODEC_CLK_FIX:-1}" = "1" ]; then
     if [ -f "$ROOT/scripts/patch_vcodec_clk.py" ]; then
         echo "--- [实验] 修 VPU 硬解时钟（vdec_power_on 补 vcodecpll_ck/vdec_sel）---"
         "$PY" "$ROOT/scripts/patch_vcodec_clk.py" . || die "vcodec 时钟补丁失败"
@@ -743,7 +745,7 @@ if [ "${VCODEC_CLK_FIX:-0}" = "1" ]; then
         warn "scripts/patch_vcodec_clk.py 不存在"
     fi
 else
-    echo "--- VPU 时钟补丁：未启用（VCODEC_CLK_FIX=1 可开启实验）---"
+    echo "--- VPU 时钟补丁：已关闭（VCODEC_CLK_FIX=1 开启）---"
 fi
 
 # ★ VDEC/VENC 中断号重映射 —— 默认【开启】（有实机证据）
@@ -860,7 +862,7 @@ if [ -f "drivers/power/mt81xx/mt_bm_data.c" ]; then
 fi
 
 # 验证 vcodec 时钟补丁（仅在显式开启时检查）
-if [ "${VCODEC_CLK_FIX:-0}" = "1" ]; then
+if [ "${VCODEC_CLK_FIX:-1}" = "1" ]; then
     if [ -f "drivers/misc/mediatek/videocodec/mt8173/videocodec_kernel_driver.c" ]; then
         if grep -q "s3pro_vdec_pll" drivers/misc/mediatek/videocodec/mt8173/videocodec_kernel_driver.c; then
             echo "  [verify] VPU 时钟补丁已写入 vdec_power_on ✓"
