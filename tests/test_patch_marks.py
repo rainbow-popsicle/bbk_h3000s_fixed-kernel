@@ -4,13 +4,10 @@
 
 背景（2026-11-24 踩的坑）：
 
-  A. patch_vdo_eof_event.py 打了、CI 绿了、内核也编出来了，
-     但运行时 trig 仍是 0 —— 因为 dpmgr_path_is_idle() 把点火挡住了。
+  A. 显示补丁打了、CI 绿了、内核也编出来了，但运行时标记没进二进制 ——
      编译期完全看不出这类问题，只能靠 dmesg 判据。
 
-  B. patch_no_stop_loop.py 用了「三行连续文本」当锚点，
-     而 patch_disp_debug.py 会在这三行中间插一大段，
-     结果锚点匹配 0 次 -> CI 直接挂。
+  B. 补丁锚点被别的补丁插队打断 -> 匹配 0 次 -> CI 直接挂。
      这是「好的失败」（fail fast），但本可以更早发现。
 
   C. 驱动目录的 Makefile 只编三个 .o：
@@ -19,12 +16,17 @@
          obj-y += panel_disp_param.o
      往目录里多放一个 .c 完全不参与编译、也不报错 —— 静默被忽略。
 
-本测试做三件不需要编译、不需要内核树的静态检查：
+2026-12-05 清理：面板修复补丁已整体移除（12-02 display cleanup），
+唯一保留的显示兜底是 patch_skip_teardown.py，故 REQUIRED_MARKS 只留它。
+其余面板补丁审计测试（test_panel_patch_chain / test_patch_implementation）
+已随补丁一并归档到 work/，本文件只做仍有效的静态检查。
+
+本测试做以下不需要编译、不需要内核树的静态检查：
 
   1) 关键补丁必须带「进二进制」的字符串标记
      —— 要求源码里出现 "[S3PRO_XXX] 形式的字符串字面量
      —— 只有进了 .rodata，编译后才能用 `strings Image | grep S3PRO_XXX` 验证是否真的生效
-     —— 只在注释里出现的标记无法验证（patch_dsi_config_start.py 原来就是这样）
+     —— 只在注释里出现的标记无法验证
 
   2) 驱动目录 obj-y 清单与 inputs/ 里的 .c 文件必须一一对应
      —— Makefile 列了但 .c 不存在 -> 编译会报（提前报更清楚）
@@ -52,18 +54,12 @@ BUILD_SH = os.path.join(SCRIPTS, "build.sh")
 
 # ---------------------------------------------------------------------------
 # 1) 关键补丁 -> 必须进二进制的标记
-#    这些是「改了显示逻辑、必须能在运行时确认是否生效」的补丁。
-#    纯诊断类补丁（lcm_trace / readid / vmcmd 等）不在此列。
+#    2026-12-05：面板修复补丁整体移除后，唯一保留的显示兜底补丁是
+#    patch_skip_teardown.py（SKIP_TEARDOWN=1，熄屏不拆管线）。
+#    build.sh:1005 也用同一标记做镜像静态验证，两边必须对齐。
 # ---------------------------------------------------------------------------
 REQUIRED_MARKS = {
-    "patch_lcm_init_table.py": "S3PRO_LCM_INIT",
-    "patch_stock_timing.py": "S3PRO_TMG",
-    "patch_lk_replay.py": "S3PRO_LKREPLAY",
-    "patch_no_stop_loop.py": "S3PRO_NO_STOP_LOOP",
-    "patch_vdo_eof_event.py": "S3PRO_VDO_EOF",
-    "patch_resume_no_wait_token.py": "S3PRO_NO_WAIT_TOKEN",
-    "patch_disp_debug.py": "S3PRO_PATH",
-    "patch_lcm_regulator.py": "S3PRO_VGP",
+    "patch_skip_teardown.py": "S3PRO_SKIP_TEARDOWN",
 }
 
 # 驱动目录 Makefile（复制自内核树 drivers/misc/mediatek/lcm/<panel>/Makefile）
@@ -76,20 +72,20 @@ DRIVER_MAKEFILE = os.path.join(INPUTS, "Makefile.driver")
 #      - inputs/boot.img 由 .gitignore 上方注释明确要求提交（Actions 要读它），
 #        缺了 build.sh 的 `if [ -f "$STOCK_BOOT" ]` 为假，会跳过整个「打包回
 #        boot.img」逻辑，产出一个没有 cmdline/ramdisk/DTB 的东西。
-#      - stock_tables.c / nt35523_fhd_init.c 虽然 build.sh 里都有 `|| die` 兜底，
-#        但报错发生在「编译已经跑了几十分钟之后」，提前检查省一次 CI。
+#      - 2026-12-05：面板相关资源（stock_tables.c / nt35523_fhd_init.c /
+#        sharp_tables.c）已随面板补丁移除，从必需清单降级为条件提示。
 #
 #    CONDITIONAL：只在特定开关打开时才必需，缺失只 WARN。
 # ---------------------------------------------------------------------------
 REQUIRED_RESOURCES = {
     "inputs/boot.img": "打包底包（提 cmdline/ramdisk/DTB）；.gitignore 明确要求提交",
     "inputs/boot.dtb": "原厂 DTB",
-    "kernel-patches/lcm-table/stock_tables.c": "原厂 BOE 表（patch_lcm_stock.py --tables）",
-    "kernel-patches/lcm-table/nt35523_fhd_init.c": "面板初始化表（patch_lcm_table.py --table）",
 }
 
 CONDITIONAL_RESOURCES = {
-    "kernel-patches/lcm-table/sharp_tables.c": "sharp 表（仅 SHARP_TABLES=1 时用）",
+    "kernel-patches/lcm-table/stock_tables.c": "原厂 BOE 表（面板补丁已移除，历史遗留）",
+    "kernel-patches/lcm-table/nt35523_fhd_init.c": "面板初始化表（面板补丁已移除，历史遗留）",
+    "kernel-patches/lcm-table/sharp_tables.c": "sharp 表（面板补丁已移除，历史遗留）",
     "kernel-patches/binder-3.18": "binder 现代补丁数据目录（patch_binder_modern.py）",
     "inputs/config.txt": "外部 config（可选，缺了走默认）",
     "inputs/defconfig": "外部 defconfig（可选，缺了走默认）",
@@ -296,22 +292,23 @@ def _strip_c_comments(text):
 def check_c_strings(fail):
     """补丁生成的 C 代码里，字符串字面量必须单行闭合。
 
-    背景（2026-11-24 编译挂）：patch_dsi_config_start.py 里的 pr_alert 字符串
-    写成 "…timing\\n") 少了一个反斜杠，Python 解析后 \n 变成真换行，
-    生成的 C 代码成了跨行字符串：
-        pr_alert("[S3PRO_DSI_CFG_START] …timing
+    背景（2026-11-24 编译挂）：补丁里的 pr_alert 字符串写成 "…\\n")
+    少了一个反斜杠，Python 解析后 \n 变成真换行，生成的 C 成了跨行字符串：
+        pr_alert("[S3PRO_XXX] …timing
         ");
     编译直接 error: missing terminating " character。
-    test_panel_patch_chain.py 只查花括号配平，查不出这种，所以在这里补一道。
+    花括号配平检查查不出这种，所以在这里补一道。
+
+    2026-12-05：原 7 个目标补丁随面板修复整体移除，改为自动扫描
+    scripts/ 下所有 patch_*.py（缺失的自动跳过）。
     """
     import importlib.util
 
     print("\n--- 4) 补丁生成的 C 代码：字符串必须单行闭合 ---")
-    targets = [
-        "patch_lcm_init_table.py", "patch_stock_timing.py", "patch_lk_replay.py",
-        "patch_no_stop_loop.py", "patch_vdo_eof_event.py", "patch_dsi_config_start.py",
-        "patch_resume_no_wait_token.py",
-    ]
+    targets = sorted(
+        f for f in os.listdir(SCRIPTS)
+        if f.startswith("patch_") and f.endswith(".py")
+    )
     bad = []
     for name in targets:
         path = os.path.join(SCRIPTS, name)
@@ -351,7 +348,7 @@ def check_c_strings(fail):
             print("  [FAIL] %-30s %s 第%d行引号未闭合: %s" % (name, attr, ln_no, txt))
             fail.append("%s.%s 第%d行字符串跨行" % (name, attr, ln_no))
     else:
-        print("  [ OK ] 6 个关键补丁的 C 代码字符串全部单行闭合")
+        print("  [ OK ] %d 个补丁的 C 代码字符串全部单行闭合" % len(targets))
 
 
 def check_resources(fail):
@@ -396,8 +393,8 @@ def check_resources(fail):
 #     ", ...);
 # 这在编译时是一条 missing terminating " 的报错，但在【补丁脚本本身】的
 # 语法检查（py_compile / check_c_strings）里看不出来 —— 因为 bug 只在
-# 字符串【求值之后】才出现。历史上这一条已经踩过三次
-# （patch_dsi_config_start / patch_disp_debug 的 s3pro_path_regs / s3pro_pll_regs）。
+# 字符串【求值之后】才出现。历史上这一条已经踩过三次（当时的显示补丁，
+# 现均已移除；检查逻辑对现存补丁仍然有效）。
 #
 # 做法：把脚本当模块 import，拿到那些「装着 C 代码」的字符串常量，
 # 在里面找 pr_alert/printk/DISPMSG 调用，检查它们的双引号字面量里没有真换行。
