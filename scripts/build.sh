@@ -82,6 +82,7 @@ for s in \
     patch_gt911_touch.py patch_gt911_keys.py \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
+    patch_battery_ocv.py ocv_data.py \
     patch_skip_teardown.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -619,6 +620,18 @@ if [ -f "$ROOT/scripts/patch_battery_qmax.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_qmax.py" . || die "Qmax 补丁失败"
 else
     warn "scripts/patch_battery_qmax.py 不存在 —— 电量估算仍会偏差 1.8 倍"
+fi
+
+# ★ OCV 曲线用错机型：ariel8_custom_battery_init() 里留着 todo，
+#   把 p1v1(另一台机) 的 ZCV 曲线借给本机用。p1v1 满电只有 4082mV，
+#   而本机 S3 Pro 原厂满电 4324mV —— 同电压下换算出的电量系统性偏差。
+#   原厂曲线从本包 inputs/boot.img 的原厂内核(3.18.35)里提取：
+#   p_battery_profile_t0..t3 / p_r_profile_t0..t3，各 70 项。
+if [ -f "$ROOT/scripts/patch_battery_ocv.py" ] && [ -f "$ROOT/scripts/ocv_data.py" ]; then
+    echo "--- 修电池 OCV 曲线（p1v1 → S3 Pro 原厂 4324mV 曲线）---"
+    "$PY" "$ROOT/scripts/patch_battery_ocv.py" . || die "OCV 曲线补丁失败"
+else
+    warn "scripts/patch_battery_ocv.py / ocv_data.py 不存在 —— 仍用 p1v1 曲线，电量会系统性偏差"
 fi
 
 # ★ 传感器驱动没打开（自动亮度 / 自动旋转用不了）
