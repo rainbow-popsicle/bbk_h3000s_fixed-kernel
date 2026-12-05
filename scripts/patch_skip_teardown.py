@@ -31,7 +31,6 @@ DECL = ('''/* S3PRO_SKIP_TEARDOWN: 熄屏不拆管线兜底。
  * 0 = 完整拆卸（黑屏场景，仅供拿源码后调试用）
  */
 static u32 s3pro_skip_teardown = 1;
-static struct dentry *s3pro_skip_dent;
 
 ''')
 
@@ -98,11 +97,19 @@ def main():
     # suspend 提前返回
     t = t.replace(SUSPEND_ANCHOR, SUSPEND_NEW, 1)
 
+    # -Werror=unused-variable 防护：本补丁注入的每个 static 变量都必须被引用
+    # 超过 1 次（1 次 = 只有定义、没人用）。2026-12-05 就是 s3pro_skip_dent
+    # 定义了没用导致 CI 编译挂在 primary_display.c:40。
+    injected_statics = ["s3pro_skip_teardown"]
+    unused = [v for v in injected_statics if t.count(v) < 2]
+
     checks = {
         "MARK 在 pr_alert": 'pr_alert("[S3PRO_SKIP_TEARDOWN]' in t,
         "默认值为 1": "static u32 s3pro_skip_teardown = 1;" in t,
         "suspend 提前返回": "if (s3pro_skip_teardown)" in t,
         "debugfs 节点": 'debugfs_create_u32("teardown"' in t,
+        "无未使用 static 变量": not unused,
+        "不再注入 s3pro_skip_dent": "s3pro_skip_dent" not in DECL,
         "花括号平衡": t.count("{") == t.count("}"),
     }
     print()
