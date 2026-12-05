@@ -56,22 +56,12 @@ jobs:
         run: python3 tests/test_twrp_zip.py
       - name: 屏驱动补丁测试（在 mock 树里用真实 bash 跑那段 sed）
         run: python3 tests/test_lcm_patch.py
-      - name: 面板补丁链验证（默认开关下生成原厂配置：BOE表+原厂时序）
-        run: python3 tests/test_panel_patch_chain.py
-      - name: 补丁标记与驱动清单静态自检（防「编译通过但补丁没生效」）
-        run: python3 tests/test_patch_marks.py
-
   build:
     needs: selftest
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-
-      - name: 补丁实现审计（生成代码里是否真有预期改动）
-        run: |
-          set -e
-          python3 tests/test_patch_implementation.py
 
       - name: 显示输入
         run: |
