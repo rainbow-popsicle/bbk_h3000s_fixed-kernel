@@ -60,13 +60,14 @@ def patch_text(src):
             return body
         new = body.replace(
             CAR_CALL_INIT,
-            "\t/* S3PRO: 读硬件库仑计做基准（返回值是状态码，数据在 gFG_columb） */\n"
+            "\t/* S3PRO: 只记录库仑计基准；电量基准 s3_soc_base 留到\n"
+            "\t * fgauge_algo_run_init() 里 dod_init() 仲裁完成后再设。\n"
+            "\t * 本函数先于 dod_init() 执行，此处 gFG_capacity 还没仲裁，\n"
+            "\t * 若在这里查表或取值会把电量高估约 20 个点（实测关机69%重启73%）。 */\n"
             "\t\t" + read_car_line() + "\n"
-            "\t\tgFG_capacity = fgauge_read_capacity_by_v(gFG_voltage);\n"
             "\t\ts3_car_base = gFG_columb;\n"
-            "\t\ts3_soc_base = gFG_capacity;\n"
-            "\t\tbm_print(BM_LOG_CRTI, \"[S3PRO] init: car=%d soc=%d\\n\",\n"
-            "\t\t\t s3_car_base, s3_soc_base);"
+            "\t\tbm_print(BM_LOG_CRTI, \"[S3PRO] init: car=%d (soc base deferred)\\n\",\n"
+            "\t\t\t s3_car_base);"
         )
         changes.append("fgauge_initialization")
         return new
@@ -90,7 +91,9 @@ static s32 s3pro_coulomb_soc(s32 car)
 		qmax = 7200;	/* S3 Pro 官方容量 */
 
 	if (s3_soc_base < 0) {
-		s3_soc_base = fgauge_read_capacity_by_v(gFG_voltage);
+		/* 兜底也用 dod_init 仲裁后的 gFG_capacity，不重新查表：
+		 * 充电时 HW_OCV 虚高会让裸查表高估约 20 个点。 */
+		s3_soc_base = gFG_capacity;
 		s3_car_base = car;
 	}
 
@@ -149,6 +152,34 @@ static s32 s3pro_coulomb_soc(s32 car)
                  make_fixer("fgauge_algo_run"), out, flags=re.S)
     out = re.sub(r"void fgauge_algo_run_init\(void\)\s*\{.*?\n\}",
                  make_fixer("fgauge_algo_run_init"), out, flags=re.S)
+
+    # ---- 2.2) 在 dod_init() 之后设 s3_soc_base ----
+    # 时序（实测 battery_meter_initial）：
+    #     fgauge_initialization()  → 只记 car 基准，s3_soc_base 仍为 -1
+    #     fgauge_algo_run_init()   → 内部调 dod_init()，产出仲裁后的 gFG_capacity
+    #                                 → 这里才设 s3_soc_base
+    # dod_init 内部对比了 HW_OCV / SW_OCV / RTC 三路电量并做仲裁；
+    # 充电时 HW_OCV 虚高（实测 4029mV vs VBAT 3754mV），裸查表会高估约 20 个点，
+    # 用仲裁后的 gFG_capacity 才不会出现「关机 69% 重启 73%」。
+    DOD_ANCHOR = "\tdod_init();\n"
+    DOD_NEW = (DOD_ANCHOR +
+               "\t/* S3PRO: 用 dod_init() 仲裁后的电量作为库仑计基准。\n"
+               "\t * 仲裁已综合 HW_OCV / SW_OCV / RTC，避免充电时 HW_OCV\n"
+               "\t * 虚高导致电量被高估（实测关机 69% 重启变 73%）。 */\n"
+               "\ts3_soc_base = gFG_capacity;\n"
+               "\ts3_car_base = gFG_columb;\n"
+               "\tbm_print(BM_LOG_CRTI, \"[S3PRO] soc base from dod_init: soc=%d car=%d\\n\",\n"
+               "\t\t s3_soc_base, s3_car_base);\n")
+    algo_init_idx = out.find("void fgauge_algo_run_init(void)")
+    if algo_init_idx >= 0:
+        algo_init_end = out.find("\nvoid ", algo_init_idx + 10)
+        if algo_init_end < 0:
+            algo_init_end = len(out)
+        seg = out[algo_init_idx:algo_init_end]
+        if DOD_ANCHOR in seg and "soc base from dod_init" not in seg:
+            seg = seg.replace(DOD_ANCHOR, DOD_NEW, 1)
+            out = out[:algo_init_idx] + seg + out[algo_init_end:]
+            changes.append("algo_run_init(dod_init 后设 soc 基准)")
 
     # ---- 3) battery_meter_get_battery_temperature：改用 force_get_tbat() ----
     #
@@ -332,13 +363,14 @@ def main():
 
     new, changes = patch_text(src)
     bad = [x for x in changes if "未找到" in x or "未匹配" in x]
-    if len(changes) != 8 or bad:
+    EXPECT = 9  # 2026-12-06: 新增「dod_init 后设 soc 基准」一处
+    if len(changes) != EXPECT or bad:
         raise SystemExit(
-            "只匹配到 %d/8 处（%s），源码结构和预期不符，中止"
-            % (len(changes), ", ".join(changes)))
+            "只匹配到 %d/%d 处（%s），源码结构和预期不符，中止"
+            % (len(changes), EXPECT, ", ".join(changes)))
 
     if dry:
-        print("[dry] 会修改 8 处：%s" % ", ".join(changes))
+        print("[dry] 会修改 %d 处：%s" % (EXPECT, ", ".join(changes)))
         return
 
     with open(path, "w", encoding="utf-8") as f:
