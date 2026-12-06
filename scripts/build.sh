@@ -83,7 +83,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py ocv_data.py \
-    patch_skip_teardown.py \
+    patch_skip_teardown.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -737,6 +737,21 @@ if [ -f "$ROOT/scripts/patch_alsps_abs.py" ]; then
     "$PY" "$ROOT/scripts/patch_alsps_abs.py" . || die "ALSPS ABS 补丁失败"
 else
     warn "scripts/patch_alsps_abs.py 不存在 —— 光感仍按 EV_REL 上报，HAL 收不到 lux"
+fi
+
+# ★ 霍尔皮套传感器（合盖休眠 / 开盖唤醒）
+#   原厂 3.18.35 在 kpd 里用 EINT 监听霍尔（字符串 hall_eint_register /
+#   "mediatek,hall-eint" / HALL report wakeup 都在原厂内核里）；
+#   当前移植树 kpd.c 完全没有这段，只有 SPM/wakeup 侧引用 WEV_HALL，
+#   等于唤醒源在等一个永远不会来的信号。
+#   本机 DTB 里 hall_1 节点齐全：compatible="mediatek,hall-eint"、
+#   hall_eint-gpio=&gpio 0x7c、interrupts=<0x7c 0x2>（EINT124 下降沿）。
+#   补丁走标准 input KEY_POWER 上报，不依赖 7.0 私有背光接口（LOS15.1 没有）。
+if [ -f "$ROOT/scripts/patch_kpd_hall.py" ]; then
+    echo "--- 给 kpd 加霍尔皮套传感器（EINT124，开盖唤醒）---"
+    "$PY" "$ROOT/scripts/patch_kpd_hall.py" . || die "霍尔皮套补丁失败"
+else
+    warn "scripts/patch_kpd_hall.py 不存在 —— 皮套合盖/开盖无响应"
 fi
 
 # ★ VPU 时钟补丁 —— 默认【关闭】
