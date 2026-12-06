@@ -274,6 +274,22 @@ for kfile in net/wireguard/Kconfig; do
     fi
 done
 
+# ★ WireGuard 自动更新脚本导致编译从 7 分钟变 30 分钟
+#   scripts/Kbuild.include 末尾有一行
+#       $(shell cd "$(srctree)" && ./scripts/fetch-latest-wireguard.sh)
+#   Kbuild.include 被几乎所有 Makefile 包含 → 每编译一个子目录都会跑一次。
+#   脚本检查 net/wireguard/.check 的时间戳，超过 86400 秒就 curl 一次
+#   https://git.zx2c4.com/WireGuard/refs/ —— 该站近年不稳定，
+#   每次连接重置要等 ~132 秒超时，且 CI 每次干净 clone 时 .check 不存在，
+#   于是每次 make 都重试，几十次累加就是 20 多分钟的额外耗时。
+#   本机不需要 WireGuard（net/wireguard 本来就是空占位），
+#   创建一个当前时间戳的 .check 让脚本每次立即 exit 0。
+if [ -f scripts/fetch-latest-wireguard.sh ]; then
+    mkdir -p net/wireguard
+    touch net/wireguard/.check
+    echo "  [wireguard] 已创建 .check 时间戳，跳过自动更新（避免 curl 超时拖慢编译）"
+fi
+
 # 老内核（3.18）+ 新宿主编译器（GCC 10+）的经典冲突：
 # GCC 10 起默认 -fno-common，而 dtc 里 yylloc 在 lexer/parser 各定义了一次，
 # 旧的 -fcommon 会把它们合并，新的直接链接报 multiple definition。
@@ -791,13 +807,13 @@ else
     warn "scripts/patch_vcodec_irq.py 不存在 —— 硬解仍会 WAIT timeout 卡死"
 fi
 
-# ---- 蓝牙 bluez 补丁：默认开启 ----
-# 2026-12-06 重新启用：8.1 完整 ROM 上实测确认 AOSP 8.1 HIDL HAL 用 H4Protocol
-# 从 /dev/stpbt 读标准 H4 帧，而内核 set_bluez(0) 输出 MTK 私有帧
-# -> OnDataReady: Unexpected EOF -> hci_layer Check failed -> 蓝牙崩溃循环。
-# 必须让 STP 切到 bluez=1（H4）才能与 AOSP H4 HAL 匹配。
-# 关闭方式：设环境变量 S3PRO_BT_BLUEZ=0。
-if [ "${S3PRO_BT_BLUEZ:-1}" = "1" ]; then
+# ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
+# 背景：曾把 stp_chrdev_bt.c 的 BT_open() 里 set_bluez(0) 改成 1，想让 STP 输出
+#       标准 H4 帧给 AOSP 的 H4Protocol 读。实测 bluez=0/1 两种模式都失败，最终确认
+#       真正卡点在内核 WMT 层 mtk_wcn_wmt_func_off(BT) 返回 FALSE（触发 HW RST 死循环），
+#       与 STP 帧格式无关。详见 docs/蓝牙调查全记录.md。
+# 恢复方式：设环境变量 S3PRO_BT_BLUEZ=1 重新开启。
+if [ "${S3PRO_BT_BLUEZ:-0}" = "1" ]; then
     if [ -f "$ROOT/scripts/patch_bt_bluez.py" ]; then
         echo "--- 蓝牙 STP 切 BlueZ/H4 模式 ---"
         "$PY" "$ROOT/scripts/patch_bt_bluez.py" . || die "BT BlueZ 补丁失败"
