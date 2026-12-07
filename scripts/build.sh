@@ -87,6 +87,7 @@ for s in \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
+    patch_bt_stp_diag.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -805,6 +806,16 @@ if [ -f "$ROOT/scripts/patch_vcodec_irq.py" ]; then
     "$PY" "$ROOT/scripts/patch_vcodec_irq.py" . || die "vcodec IRQ 补丁失败"
 else
     warn "scripts/patch_vcodec_irq.py 不存在 —— 硬解仍会 WAIT timeout 卡死"
+fi
+
+# ---- ★ 蓝牙 HCI 字节级诊断（定位固件 ASSERT 第一因）----
+# 只加日志不改逻辑：抓 BT_write/BT_read 的原始 HCI 字节 + STP 封装后的完整包，
+# 用于对比 8.1 与原厂 7.0 发给固件的命令差异。日志前缀 [S3PRO-BT-DIAG]。
+if [ -f "$ROOT/scripts/patch_bt_stp_diag.py" ]; then
+    echo "--- 加 STP 蓝牙 HCI 字节级诊断日志 ---"
+    "$PY" "$ROOT/scripts/patch_bt_stp_diag.py" . || die "BT STP diag 补丁失败"
+else
+    warn "scripts/patch_bt_stp_diag.py 不存在 —— 无法诊断蓝牙 ASSERT"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
