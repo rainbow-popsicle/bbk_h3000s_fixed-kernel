@@ -89,6 +89,7 @@ for s in \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_bt_stp_diag.py \
     patch_bt_h4_merge.py \
+    patch_camera_diag.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -828,6 +829,20 @@ if [ -f "$ROOT/scripts/patch_bt_h4_merge.py" ]; then
     "$PY" "$ROOT/scripts/patch_bt_h4_merge.py" . || die "BT H4 merge 补丁失败"
 else
     warn "scripts/patch_bt_h4_merge.py 不存在 —— 蓝牙仍会 ASSERT"
+fi
+
+
+# ---- ★ 相机 sensor 探测诊断（定位 kdSetDriver ERROR + I2C 读 ID=0）----
+# 相机 HAL 符号兼容层已修好（libui shim），但 sensor 探测失败：
+#   S5K3L8 get_imgsensor_id: I2C 0x5a 读出 0x0 (应为 0x30c8)
+#   kdSetDriver ERROR (SensorInit == NULL)
+# 本补丁在 kdSetDriver/get_imgsensor_id/read_cmos_sensor_byte 加日志，
+# 打印 HAL 传的 drvIdx、sensor list 内容、I2C 读值和返回值。前缀 [S3PRO-CAM-DIAG]。
+if [ -f "$ROOT/scripts/patch_camera_diag.py" ]; then
+    echo "--- 加相机 sensor 探测诊断日志 ---"
+    "$PY" "$ROOT/scripts/patch_camera_diag.py" . || die "camera diag 补丁失败"
+else
+    warn "scripts/patch_camera_diag.py 不存在 —— 无法诊断相机 sensor 探测"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
