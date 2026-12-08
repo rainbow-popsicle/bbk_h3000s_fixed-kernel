@@ -90,6 +90,7 @@ for s in \
     patch_bt_stp_diag.py \
     patch_bt_h4_merge.py \
     patch_camera_diag.py \
+    patch_camera_i2c_bus.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -843,6 +844,16 @@ if [ -f "$ROOT/scripts/patch_camera_diag.py" ]; then
     "$PY" "$ROOT/scripts/patch_camera_diag.py" . || die "camera diag 补丁失败"
 else
     warn "scripts/patch_camera_diag.py 不存在 —— 无法诊断相机 sensor 探测"
+fi
+
+# ---- ★ 相机 I2C bus 修复（bus 3 不存在 -> 4/7）----
+# 诊断实证：所有 I2C 读 ret=-1；内核只有 adapter 4-9，camera_i2c_bus_num1=3 不存在。
+# dts: kd_camera_hw1@36 on i2c@11007000 (adapter 4); kd_camera_hw2@30 on i2c@11010000 (adapter 7)
+if [ -f "$ROOT/scripts/patch_camera_i2c_bus.py" ]; then
+    echo "--- 修相机 I2C bus 号 (3 -> 4/7) ---"
+    "$PY" "$ROOT/scripts/patch_camera_i2c_bus.py" . || die "camera I2C bus 补丁失败"
+else
+    warn "scripts/patch_camera_i2c_bus.py 不存在 —— 相机 I2C bus 仍是无效的 3"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
