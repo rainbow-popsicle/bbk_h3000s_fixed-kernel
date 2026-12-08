@@ -91,6 +91,7 @@ for s in \
     patch_bt_h4_merge.py \
     patch_camera_diag.py \
     patch_camera_i2c_bus.py \
+    patch_camera_i2c_diag.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -854,6 +855,15 @@ if [ -f "$ROOT/scripts/patch_camera_i2c_bus.py" ]; then
     "$PY" "$ROOT/scripts/patch_camera_i2c_bus.py" . || die "camera I2C bus 补丁失败"
 else
     warn "scripts/patch_camera_i2c_bus.py 不存在 —— 相机 I2C bus 仍是无效的 3"
+fi
+
+# ---- ★★ 相机 I2C 决定性诊断（定位 ret=-1 的确切环节）----
+# 打印 gI2CBusNum/client指针/adapter号/send和recv各自返回值。
+if [ -f "$ROOT/scripts/patch_camera_i2c_diag.py" ]; then
+    echo "--- 加相机 I2C 决定性诊断 ---"
+    "$PY" "$ROOT/scripts/patch_camera_i2c_diag.py" . || die "camera I2C diag 补丁失败"
+else
+    warn "scripts/patch_camera_i2c_diag.py 不存在"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
