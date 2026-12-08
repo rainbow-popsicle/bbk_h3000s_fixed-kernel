@@ -131,6 +131,52 @@ def patch_file(path, pairs, revert=False):
     return changed
 
 
+
+# ---------- H4 分包修复（与诊断日志同一个脚本，确保一起编进内核）----------
+# 决定性证据: HAL 把 HCI 命令拆成 write(1字节H4头)+write(命令体) 两次,
+# 固件收到两个残缺 STP 包后 ASSERT hcit_mtk_stp.c #2452.
+# 修法: 缓存单字节 H4 头, 下次 write 时合并成一个完整包.
+H4_GLOBAL_OLD = "static volatile INT32 rstflag;\n"
+H4_GLOBAL_NEW = (
+    "static volatile INT32 rstflag;\n"
+    "/* S3PRO-BT-H4-MERGE: cache split H4 header */\n"
+    "static UINT8 s3pro_h4_pending;\n"
+    "static volatile INT32 s3pro_h4_pending_valid;\n")
+H4_ENTRY_OLD = (
+    '\tBT_DBG_FUNC("%s: count %zd pos %lld\\n", __func__, count, *f_pos);\n'
+    '\tif (rstflag) {\n')
+H4_ENTRY_NEW = (
+    '\tBT_DBG_FUNC("%s: count %zd pos %lld\\n", __func__, count, *f_pos);\n'
+    '\t/* S3PRO-BT-H4-MERGE: HAL splits HCI cmd into write(1B H4)+write(body) */\n'
+    '\t/* cache the 1-byte H4 header and merge on next write */\n'
+    '\tif (count == 1 && !s3pro_h4_pending_valid) {\n'
+    '\t\tUINT8 first;\n'
+    '\t\tif (copy_from_user(&first, buf, 1) == 0 && first >= 0x01 && first <= 0x04) {\n'
+    '\t\t\ts3pro_h4_pending = first;\n'
+    '\t\t\ts3pro_h4_pending_valid = 1;\n'
+    '\t\t\tup(&wr_mtx);\n'
+    '\t\t\treturn 1;\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\tif (rstflag) {\n')
+H4_COPY_OLD = (
+    '\t\tif (copy_from_user(&o_buf[0], &buf[0], write_size)) {\n'
+    '\t\t\tretval = -EFAULT;\n'
+    '\t\t\tgoto OUT;\n'
+    '\t\t}\n')
+H4_COPY_NEW = (
+    '\t\tif (copy_from_user(&o_buf[0], &buf[0], write_size)) {\n'
+    '\t\t\tretval = -EFAULT;\n'
+    '\t\t\tgoto OUT;\n'
+    '\t\t}\n'
+    '\t\t/* S3PRO-BT-H4-MERGE: prepend cached H4 header */\n'
+    '\t\tif (s3pro_h4_pending_valid && write_size > 0 && write_size < BT_BUFFER_SIZE - 1) {\n'
+    '\t\t\tmemmove(&o_buf[1], &o_buf[0], write_size);\n'
+    '\t\t\to_buf[0] = s3pro_h4_pending;\n'
+    '\t\t\twrite_size += 1;\n'
+    '\t\t\ts3pro_h4_pending_valid = 0;\n'
+    '\t\t}\n')
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
@@ -159,6 +205,9 @@ def main():
         (OLD_READ, NEW_READ),
         (OLD_RST_START, NEW_RST_START),
         (OLD_RST_END, NEW_RST_END),
+        (H4_GLOBAL_OLD, H4_GLOBAL_NEW),
+        (H4_ENTRY_OLD, H4_ENTRY_NEW),
+        (H4_COPY_OLD, H4_COPY_NEW),
     ], revert)
     any_change |= patch_file(p_core, [(OLD_SEND, NEW_SEND)], revert)
 
