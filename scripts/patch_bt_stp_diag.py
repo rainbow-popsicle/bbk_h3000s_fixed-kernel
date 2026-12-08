@@ -200,14 +200,17 @@ def main():
         return
 
     any_change = False
+    # ★ 关键顺序: H4 分包修复必须在诊断日志之前应用!
+    # 诊断日志(NEW_WRITE)插入的代码会改变 BT_write 里 H4_ENTRY_OLD/H4_COPY_OLD
+    # 的锚点文本; 若先打诊断日志, H4 补丁就匹配不到 -> 静默失败.
     any_change |= patch_file(p_bt, [
+        (H4_GLOBAL_OLD, H4_GLOBAL_NEW),
+        (H4_ENTRY_OLD, H4_ENTRY_NEW),
+        (H4_COPY_OLD, H4_COPY_NEW),
         (OLD_WRITE, NEW_WRITE),
         (OLD_READ, NEW_READ),
         (OLD_RST_START, NEW_RST_START),
         (OLD_RST_END, NEW_RST_END),
-        (H4_GLOBAL_OLD, H4_GLOBAL_NEW),
-        (H4_ENTRY_OLD, H4_ENTRY_NEW),
-        (H4_COPY_OLD, H4_COPY_NEW),
     ], revert)
     any_change |= patch_file(p_core, [(OLD_SEND, NEW_SEND)], revert)
 
