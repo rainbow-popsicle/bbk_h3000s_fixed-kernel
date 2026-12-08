@@ -88,6 +88,7 @@ for s in \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_bt_stp_diag.py \
+    patch_bt_h4_merge.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -816,6 +817,17 @@ if [ -f "$ROOT/scripts/patch_bt_stp_diag.py" ]; then
     "$PY" "$ROOT/scripts/patch_bt_stp_diag.py" . || die "BT STP diag 补丁失败"
 else
     warn "scripts/patch_bt_stp_diag.py 不存在 —— 无法诊断蓝牙 ASSERT"
+fi
+
+# ---- ★ 蓝牙 H4 合并修复（根治固件 ASSERT）----
+# 诊断实证：HAL 把 HCI 命令拆成 write(1字节H4头)+write(命令体)，
+# 内核封装成两个残缺 STP 包 → 固件 hcit_mtk_stp.c #2452 ASSERT。
+# 本补丁在 BT_write 里缓存单字节 H4 头，下次 write 时合并成一个完整包。
+if [ -f "$ROOT/scripts/patch_bt_h4_merge.py" ]; then
+    echo "--- 修蓝牙 H4 分包（根治固件 ASSERT）---"
+    "$PY" "$ROOT/scripts/patch_bt_h4_merge.py" . || die "BT H4 merge 补丁失败"
+else
+    warn "scripts/patch_bt_h4_merge.py 不存在 —— 蓝牙仍会 ASSERT"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
