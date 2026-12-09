@@ -160,19 +160,22 @@ static void lcm_get_params(LCM_PARAMS *params)
 	params->dsi.packet_size = 256;
 	params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
 
-	/* BOE branch from reversed get_params (0x4587d0) */
+	/* Use the timing set that is known to work on this LOS 15.1 tree
+	 * with LK-side panel init + skip_teardown. The stock 7.0 BOE branch
+	 * (VBP=40/PLL=500) makes DDP wait forever for MUTEX0_STREAM_EOF.
+	 */
 	params->dsi.vertical_sync_active = 2;
-	params->dsi.vertical_backporch = 40;
-	params->dsi.vertical_frontporch = 40;
+	params->dsi.vertical_backporch = 8;
+	params->dsi.vertical_frontporch = 14;
 	params->dsi.vertical_active_line = FRAME_HEIGHT;
-	params->dsi.horizontal_sync_active = 4;
-	params->dsi.horizontal_backporch = 200;
-	params->dsi.horizontal_frontporch = 200;
+	params->dsi.horizontal_sync_active = 2;
+	params->dsi.horizontal_backporch = 55;
+	params->dsi.horizontal_frontporch = 55;
 	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
 
 	params->dsi.ssc_disable = 1;
 	params->dsi.cont_clock = 0;
-	params->dsi.PLL_CLOCK = 500;
+	params->dsi.PLL_CLOCK = 395;
 	params->dsi.HS_TRAIL = 1;
 	params->dsi.CLK_TRAIL = 1;
 	params->dsi.clk_lp_per_line_enable = 1;
