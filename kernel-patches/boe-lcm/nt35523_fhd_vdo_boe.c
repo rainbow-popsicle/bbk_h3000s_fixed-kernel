@@ -22,9 +22,9 @@
  */
 
 #include <linux/string.h>
-#include <linux/delay.h>
 #include <linux/gpio.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
 #include "lcm_define.h"
 #include "lcm_drv.h"
 #include "lcm_common.h"
