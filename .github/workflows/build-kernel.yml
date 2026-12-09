@@ -32,8 +32,12 @@ on:
         description: '只验证工具链/源码/配置，不编译（第一次接新树建议先跑）'
         type: boolean
         default: false
+      boe_lcm:
+        description: '安装逆向的 NT35523 BOE 完整屏驱（默认开）'
+        type: boolean
+        default: true
       skip_teardown:
-        description: '唯一的显示兜底：熄屏不拆管线（默认开）。拿到匹配源码前，这是唯一能正常显示的方案。'
+        description: '保留兜底：熄屏不拆管线（默认开）。装好完整 BOE 屏驱后可尝试关掉验证；本任务不删除它。'
         type: boolean
         default: true
 
@@ -56,6 +60,8 @@ jobs:
         run: python3 tests/test_twrp_zip.py
       - name: 屏驱动补丁测试（在 mock 树里用真实 bash 跑那段 sed）
         run: python3 tests/test_lcm_patch.py
+      - name: BOE 屏驱安装测试
+        run: python3 tests/test_boe_lcm_patch.py
   build:
     needs: selftest
     runs-on: ubuntu-latest
@@ -90,6 +96,7 @@ jobs:
           KERNEL_TARGET: ${{ inputs.kernel_target || 'Image' }}
           TOOLCHAIN: ${{ inputs.toolchain || 'gcc49' }}
           DRY_RUN: ${{ (inputs.dry_run && '1') || '0' }}
+          BOE_LCM: ${{ (inputs.boe_lcm && '1') || '0' }}
           SKIP_TEARDOWN: ${{ (inputs.skip_teardown && '1') || '0' }}
         run: bash scripts/build.sh
 
