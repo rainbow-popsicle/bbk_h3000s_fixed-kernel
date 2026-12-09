@@ -62,9 +62,6 @@ REQUIRED_MARKS = {
     "patch_skip_teardown.py": "S3PRO_SKIP_TEARDOWN",
 }
 
-# 驱动目录 Makefile（复制自内核树 drivers/misc/mediatek/lcm/<panel>/Makefile）
-DRIVER_MAKEFILE = os.path.join(INPUTS, "Makefile.driver")
-
 # ---------------------------------------------------------------------------
 # 4) build.sh 引用的外部资源文件（不是 patch_*.py，所以预检和标记检查都覆盖不到）
 #
@@ -83,9 +80,6 @@ REQUIRED_RESOURCES = {
 }
 
 CONDITIONAL_RESOURCES = {
-    "kernel-patches/lcm-table/stock_tables.c": "原厂 BOE 表（面板补丁已移除，历史遗留）",
-    "kernel-patches/lcm-table/nt35523_fhd_init.c": "面板初始化表（面板补丁已移除，历史遗留）",
-    "kernel-patches/lcm-table/sharp_tables.c": "sharp 表（面板补丁已移除，历史遗留）",
     "kernel-patches/binder-3.18": "binder 现代补丁数据目录（patch_binder_modern.py）",
     "inputs/config.txt": "外部 config（可选，缺了走默认）",
     "inputs/defconfig": "外部 defconfig（可选，缺了走默认）",
@@ -564,7 +558,6 @@ def main():
     print("=" * 60)
     fail = []
     check_marks(fail)
-    check_driver_files(fail)
     check_preflight(fail)
     check_c_strings(fail)
     check_generated_c_strings(fail)
