@@ -25,6 +25,7 @@
 #include <linux/gpio.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
+#include <linux/debugfs.h>
 #include "lcm_define.h"
 #include "lcm_drv.h"
 #include "lcm_common.h"
@@ -74,6 +75,16 @@ static unsigned int GPIO_LCD_ENN;
 static unsigned int GPIO_LCD_ID;
 static int gpio_inited;
 
+/* Runtime probe (2026-12-09): bisect the sleep/wake failure without reflashing.
+ *   bit0 (1): skip deep-sleep table in lcm_suspend()
+ *   bit1 (2): skip panel power-down in lcm_suspend_power()
+ *   bit2 (4): skip panel power-up in lcm_resume()
+ *   bit3 (8): skip 109-entry init table in lcm_resume()
+ * Default 0 = exact reversed sparse behaviour.  Node:
+ *   /sys/kernel/debug/s3pro_boe_lcm/probe_mask
+ */
+static u32 s3pro_boe_probe_mask;
+
 static void lcm_set_gpio_output(unsigned int gpio, unsigned int value)
 {
 	if (!gpio_is_valid(gpio))
@@ -109,6 +120,16 @@ static void lcm_get_gpio_infor(void)
 	LCM_LOGI("%s: id=%d rst=%d enp=%d enn=%d\n", __func__,
 		 GPIO_LCD_ID, GPIO_LCD_RST, GPIO_LCD_ENP, GPIO_LCD_ENN);
 	gpio_inited = 1;
+
+	{
+		struct dentry *d = debugfs_create_dir("s3pro_boe_lcm", NULL);
+
+		if (!IS_ERR_OR_NULL(d))
+			debugfs_create_u32("probe_mask", 0644, d,
+					   &s3pro_boe_probe_mask);
+	}
+	LCM_LOGI("[S3PRO_BOE_LCM] probe_mask=0x%x, /sys/kernel/debug/s3pro_boe_lcm/probe_mask\n",
+		 s3pro_boe_probe_mask);
 }
 
 static void push_table(struct LCM_setting_table *table, unsigned int count,
@@ -160,22 +181,25 @@ static void lcm_get_params(LCM_PARAMS *params)
 	params->dsi.packet_size = 256;
 	params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
 
-	/* Use the timing set that is known to work on this LOS 15.1 tree
-	 * with LK-side panel init + skip_teardown. The stock 7.0 BOE branch
-	 * (VBP=40/PLL=500) makes DDP wait forever for MUTEX0_STREAM_EOF.
+	/* Exact BOE branch of the reversed 3.18.35 driver (get_params @
+	 * 0x4587d0), verified against the panel spec:
+	 *   HSA=4 / HBP=200 / HFP=200  -> H total 1940 @ 1536 active (spec 1940)
+	 *   PLL_CLOCK=500 -> 1000 Mbps/lane.
+	 * Do NOT substitute the cappu Sharp values: its HBP/HFP=55 contradict
+	 * the NW0 spec and were never measured on this board.
 	 */
 	params->dsi.vertical_sync_active = 2;
-	params->dsi.vertical_backporch = 8;
-	params->dsi.vertical_frontporch = 14;
+	params->dsi.vertical_backporch = 40;
+	params->dsi.vertical_frontporch = 40;
 	params->dsi.vertical_active_line = FRAME_HEIGHT;
-	params->dsi.horizontal_sync_active = 2;
-	params->dsi.horizontal_backporch = 55;
-	params->dsi.horizontal_frontporch = 55;
+	params->dsi.horizontal_sync_active = 4;
+	params->dsi.horizontal_backporch = 200;
+	params->dsi.horizontal_frontporch = 200;
 	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
 
 	params->dsi.ssc_disable = 1;
 	params->dsi.cont_clock = 0;
-	params->dsi.PLL_CLOCK = 395;
+	params->dsi.PLL_CLOCK = 500;
 	params->dsi.HS_TRAIL = 1;
 	params->dsi.CLK_TRAIL = 1;
 	params->dsi.clk_lp_per_line_enable = 1;
@@ -195,41 +219,61 @@ static void lcm_get_params(LCM_PARAMS *params)
 
 static void lcm_init(void)
 {
-	LCM_LOGI("[S3PRO_BOE_LCM] %s enter\n", __func__);
-	push_table(lcm_initialization_setting,
-		   sizeof(lcm_initialization_setting) / sizeof(struct LCM_setting_table), 1);
+	/* Reversed 3.18.35 driver: init() selects the panel table by ID and
+	 * pushes it.  BOE == ID 1 == the 109-entry table. */
+	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
+		 s3pro_boe_probe_mask);
+	lcm_get_gpio_infor();
+	if (!(s3pro_boe_probe_mask & 8))
+		push_table(lcm_initialization_setting,
+			   sizeof(lcm_initialization_setting) /
+			   sizeof(struct LCM_setting_table), 1);
 }
 
 static void lcm_suspend(void)
 {
-	LCM_LOGI("%s enter\n", __func__);
+	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
+		 s3pro_boe_probe_mask);
+	if (s3pro_boe_probe_mask & 1) {
+		LCM_LOGI("[S3PRO_BOE_LCM] suspend table SKIPPED by probe\n");
+		return;
+	}
 	push_table(lcm_deep_sleep_mode_in_setting,
 		   sizeof(lcm_deep_sleep_mode_in_setting) / sizeof(struct LCM_setting_table), 1);
 }
 
 static void lcm_resume(void)
 {
-	LCM_LOGI("%s enter\n", __func__);
+	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
+		 s3pro_boe_probe_mask);
 	lcm_get_gpio_infor();
 
-	/* 1V8 / VSP share one pin on this board (ENP); no regulator API here. */
-	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
-	MDELAY(20);
+	if (s3pro_boe_probe_mask & 4) {
+		LCM_LOGI("[S3PRO_BOE_LCM] resume power/reset SKIPPED by probe\n");
+	} else {
+		/* 1V8 / VSP share one pin on this board (ENP). */
+		lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
+		MDELAY(2);
+		lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ONE);
+		MDELAY(15);
 
-	/* Negative bias rail */
-	lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ONE);
-	MDELAY(15);
+		/* Reset: high -> low -> high (matches reversed 0x458420). */
+		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
+		MDELAY(5);
+		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ZERO);
+		MDELAY(2);
+		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
+		MDELAY(15);
+	}
+	LCM_LOGI("[S3PRO_BOE_LCM] resume power done\n");
 
-	/* Reset: high -> low -> high */
-	lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
-	MDELAY(5);
-	lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ZERO);
-	MDELAY(2);
-	lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
-	MDELAY(15);
-
-	/* Full 109-entry table; this is what makes a powered-off panel light up again. */
-	lcm_init();
+	if (s3pro_boe_probe_mask & 8) {
+		LCM_LOGI("[S3PRO_BOE_LCM] resume table SKIPPED by probe\n");
+		return;
+	}
+	push_table(lcm_initialization_setting,
+		   sizeof(lcm_initialization_setting) / sizeof(struct LCM_setting_table), 1);
+	LCM_LOGI("[S3PRO_BOE_LCM] resume table done\n");
 }
 
 static void lcm_init_power(void)
@@ -246,7 +290,13 @@ static void lcm_resume_power(void)
 
 static void lcm_suspend_power(void)
 {
+	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
+		 s3pro_boe_probe_mask);
 	lcm_get_gpio_infor();
+	if (s3pro_boe_probe_mask & 2) {
+		LCM_LOGI("[S3PRO_BOE_LCM] suspend power-down SKIPPED by probe\n");
+		return;
+	}
 	lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ZERO);
 	MDELAY(2);
 	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ZERO);
