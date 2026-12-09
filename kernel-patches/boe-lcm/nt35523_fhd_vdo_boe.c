@@ -209,13 +209,11 @@ static void lcm_resume(void)
 	LCM_LOGI("%s enter\n", __func__);
 	lcm_get_gpio_infor();
 
-	/* 1V8 rail */
-	lcm_vgp_supply_enable();
+	/* 1V8 / VSP share one pin on this board (ENP); no regulator API here. */
+	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
 	MDELAY(20);
 
-	/* Positive / negative bias rails */
-	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
-	MDELAY(2);
+	/* Negative bias rail */
 	lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ONE);
 	MDELAY(15);
 
@@ -234,7 +232,7 @@ static void lcm_resume(void)
 static void lcm_init_power(void)
 {
 	lcm_get_gpio_infor();
-	lcm_vgp_supply_enable();
+	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
 	MDELAY(20);
 }
 
@@ -250,7 +248,6 @@ static void lcm_suspend_power(void)
 	MDELAY(2);
 	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ZERO);
 	MDELAY(5);
-	lcm_vgp_supply_disable();
 	lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ZERO);
 	MDELAY(5);
 }
