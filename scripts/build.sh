@@ -7,6 +7,7 @@
 #   DEFCONFIG       树里的 defconfig 名（没有内嵌 config 时的兜底）
 #   KERNEL_TARGET   默认 Image；MTK 树自带 DTB 时可用 Image.gz-dtb
 #   LCMPATCH=0      不改 LCM 驱动（默认会把节点名/GPIO 属性名改成 DTS 里真实存在的）
+#   BOE_LCM=0       不安装逆向的 NT35523 BOE 屏驱（默认 1 = 安装并选中）
 #   ADB_NOAUTH=0    不关闭 adb 授权要求（默认会改 ramdisk 的 ro.adb.secure=0）
 #   STOCK_BOOT      原厂 boot.img 路径（有则从中提取真实 .config，并作为打回模板）
 #   INPUT_DEFCONFIG 外部 defconfig 文件（社区补丁仓库的 h3000s_defconfig）
@@ -83,15 +84,10 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py ocv_data.py \
-    patch_skip_teardown.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
-    patch_bt_stp_diag.py \
-    patch_bt_h4_merge.py \
-    patch_camera_diag.py \
-    patch_camera_i2c_bus.py \
-    patch_camera_i2c_diag.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -485,6 +481,17 @@ else
 fi
 make ARCH=arm64 HOSTCC="$HOSTCC_FIX" HOSTCFLAGS="$HOSTCFLAGS_FIX" olddefconfig
 
+# ---- 逆向 BOE 屏驱：必须在 .config 生成之后、LCMPATCH/sed 之前 ----
+# 默认安装 kernel-patches/boe-lcm/ 里的 nt35523_fhd_vdo_boe 驱动，
+# 并把 CONFIG_CUSTOM_KERNEL_LCM 指向它。LCMPATCH 随后会把 compatible
+# 从 mediatek,mt8173-lcm 改成设备树上真实存在的 mediatek,nt35523_fhd。
+if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
+    echo "--- 安装逆向 NT35523 BOE 屏驱（默认开）---"
+    "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
+else
+    echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
+fi
+
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
 # ★ 屏点不亮的真正原因（三个问题叠加，缺一不可）：
 #
@@ -812,60 +819,6 @@ else
     warn "scripts/patch_vcodec_irq.py 不存在 —— 硬解仍会 WAIT timeout 卡死"
 fi
 
-# ---- ★ 蓝牙 HCI 字节级诊断（定位固件 ASSERT 第一因）----
-# 只加日志不改逻辑：抓 BT_write/BT_read 的原始 HCI 字节 + STP 封装后的完整包，
-# 用于对比 8.1 与原厂 7.0 发给固件的命令差异。日志前缀 [S3PRO-BT-DIAG]。
-if [ -f "$ROOT/scripts/patch_bt_stp_diag.py" ]; then
-    echo "--- 加 STP 蓝牙 HCI 字节级诊断日志 ---"
-    "$PY" "$ROOT/scripts/patch_bt_stp_diag.py" . || die "BT STP diag 补丁失败"
-else
-    warn "scripts/patch_bt_stp_diag.py 不存在 —— 无法诊断蓝牙 ASSERT"
-fi
-
-# ---- ★ 蓝牙 H4 合并修复（根治固件 ASSERT）----
-# 诊断实证：HAL 把 HCI 命令拆成 write(1字节H4头)+write(命令体)，
-# 内核封装成两个残缺 STP 包 → 固件 hcit_mtk_stp.c #2452 ASSERT。
-# 本补丁在 BT_write 里缓存单字节 H4 头，下次 write 时合并成一个完整包。
-if [ -f "$ROOT/scripts/patch_bt_h4_merge.py" ]; then
-    echo "--- 修蓝牙 H4 分包（根治固件 ASSERT）---"
-    "$PY" "$ROOT/scripts/patch_bt_h4_merge.py" . || die "BT H4 merge 补丁失败"
-else
-    warn "scripts/patch_bt_h4_merge.py 不存在 —— 蓝牙仍会 ASSERT"
-fi
-
-
-# ---- ★ 相机 sensor 探测诊断（定位 kdSetDriver ERROR + I2C 读 ID=0）----
-# 相机 HAL 符号兼容层已修好（libui shim），但 sensor 探测失败：
-#   S5K3L8 get_imgsensor_id: I2C 0x5a 读出 0x0 (应为 0x30c8)
-#   kdSetDriver ERROR (SensorInit == NULL)
-# 本补丁在 kdSetDriver/get_imgsensor_id/read_cmos_sensor_byte 加日志，
-# 打印 HAL 传的 drvIdx、sensor list 内容、I2C 读值和返回值。前缀 [S3PRO-CAM-DIAG]。
-if [ -f "$ROOT/scripts/patch_camera_diag.py" ]; then
-    echo "--- 加相机 sensor 探测诊断日志 ---"
-    "$PY" "$ROOT/scripts/patch_camera_diag.py" . || die "camera diag 补丁失败"
-else
-    warn "scripts/patch_camera_diag.py 不存在 —— 无法诊断相机 sensor 探测"
-fi
-
-# ---- ★ 相机 I2C bus 修复（bus 3 不存在 -> 4/7）----
-# 诊断实证：所有 I2C 读 ret=-1；内核只有 adapter 4-9，camera_i2c_bus_num1=3 不存在。
-# dts: kd_camera_hw1@36 on i2c@11007000 (adapter 4); kd_camera_hw2@30 on i2c@11010000 (adapter 7)
-if [ -f "$ROOT/scripts/patch_camera_i2c_bus.py" ]; then
-    echo "--- 修相机 I2C bus 号 (3 -> 4/7) ---"
-    "$PY" "$ROOT/scripts/patch_camera_i2c_bus.py" . || die "camera I2C bus 补丁失败"
-else
-    warn "scripts/patch_camera_i2c_bus.py 不存在 —— 相机 I2C bus 仍是无效的 3"
-fi
-
-# ---- ★★ 相机 I2C 决定性诊断（定位 ret=-1 的确切环节）----
-# 打印 gI2CBusNum/client指针/adapter号/send和recv各自返回值。
-if [ -f "$ROOT/scripts/patch_camera_i2c_diag.py" ]; then
-    echo "--- 加相机 I2C 决定性诊断 ---"
-    "$PY" "$ROOT/scripts/patch_camera_i2c_diag.py" . || die "camera I2C diag 补丁失败"
-else
-    warn "scripts/patch_camera_i2c_diag.py 不存在"
-fi
-
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
 # 背景：曾把 stp_chrdev_bt.c 的 BT_open() 里 set_bluez(0) 改成 1，想让 STP 输出
 #       标准 H4 帧给 AOSP 的 H4Protocol 读。实测 bluez=0/1 两种模式都失败，最终确认
@@ -1091,8 +1044,9 @@ echo "产物: $IMG ($(stat -c%s "$IMG") 字节)"
 #
 #   只检查【当前开启的】补丁，关掉的补丁当然不会有标记。
 CHECK_MARKS=""
-# 显示相关只保留唯一兜底补丁
+# 显示相关：兜底补丁 + 逆向 BOE 屏驱
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
+[ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
