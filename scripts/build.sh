@@ -84,7 +84,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
-    patch_cv_4350.py patch_bt_h4_merge.py ocv_data.py \
+    patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
     patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -659,6 +659,18 @@ if [ -f "$ROOT/scripts/patch_battery_rtc.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_rtc.py" . || die "RTC 电量保存补丁失败"
 else
     warn "scripts/patch_battery_rtc.py 不存在 —— 重启电量仍会跳变"
+fi
+
+# ★ ever_100 满电锁定修复补丁（2026-12-10 18:40 实测发现锁失效）
+#   实测: 充到UI=100%拔电掉99%,ever_100没锁住。
+#   根因: bat_full=true只在插充电器瞬间判定(do_chrdet_int_task),
+#         插着充到100%时bat_full不置位→ever_100不置位→锁失效。
+#   修法: battery_update充电分支里,UI_SOC>=100时补置bat_full。
+if [ -f "$ROOT/scripts/patch_ever100_fullfix.py" ]; then
+    echo "--- ever_100 满电锁定修复（补置bat_full）---"
+    "$PY" "$ROOT/scripts/patch_ever100_fullfix.py" . || die "ever100 fullfix 补丁失败"
+else
+    warn "scripts/patch_ever100_fullfix.py 不存在 —— ever_100 锁仍会失效"
 fi
 
 # ★ 充电截止电压 CV 4.2V → 4.35V（2026-12-10 用户拆机确认电池规格）
