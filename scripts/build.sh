@@ -83,7 +83,8 @@ for s in \
     patch_gt911_touch.py patch_gt911_keys.py \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
-    patch_battery_ocv.py patch_battery_ever100.py patch_cv_4350.py ocv_data.py \
+    patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
+    patch_cv_4350.py ocv_data.py \
     patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -644,6 +645,20 @@ if [ -f "$ROOT/scripts/patch_battery_ever100.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_ever100.py" . || die "ever_100 补丁失败"
 else
     warn "scripts/patch_battery_ever100.py 不存在 —— 拔电后电量会掉到70%"
+fi
+
+# ★ 恢复原厂 RTC 电量保存（2026-12-10 二次确认后加回）
+#   原厂有两套RTC机制并存：
+#     1) dod_init(开机一次): 带阈值的渐进±1修正 —— 移植树本来就有
+#     2) battery_update(每周期): 全量写UI_SOC到RTC —— 移植树缺这段
+#   我当初补的正是第2套(与原厂逐字一致)。之前误判它导致关机并回退，
+#   但关机无任何日志证据(last_kmsg/pstore皆空)，属错误归因。
+#   加回原厂实现，修重启电量跳变。
+if [ -f "$ROOT/scripts/patch_battery_rtc.py" ]; then
+    echo "--- 恢复原厂 RTC 电量保存（修重启跳变）---"
+    "$PY" "$ROOT/scripts/patch_battery_rtc.py" . || die "RTC 电量保存补丁失败"
+else
+    warn "scripts/patch_battery_rtc.py 不存在 —— 重启电量仍会跳变"
 fi
 
 # ★ 充电截止电压 CV 4.2V → 4.35V（2026-12-10 用户拆机确认电池规格）
