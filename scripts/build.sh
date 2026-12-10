@@ -83,12 +83,11 @@ for s in \
     patch_gt911_touch.py patch_gt911_keys.py \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
-    patch_battery_ocv.py ocv_data.py \
+    patch_battery_ocv.py patch_battery_ever100.py patch_cv_4350.py ocv_data.py \
     patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
-    patch_bt_stp_diag.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -102,7 +101,7 @@ if [ -n "$MISSING" ]; then
     printf '\033[1;31m[error] CI 是从 GitHub 仓库 checkout 的，把缺失文件推到仓库后重跑。\033[0m\n' >&2
     exit 1
 fi
-echo "  全部补丁脚本都在 ✓（共 23 个，RTC/充电电流无效补丁已移除）"
+echo "  全部补丁脚本都在 ✓（共 22 个）"
 
 # --------------------------------------------------------------------------- #
 step "1/6 主机依赖（脚本版本 $BUILD_SH_VERSION）"
@@ -635,6 +634,30 @@ else
     warn "scripts/patch_battery_soc.py 不存在 —— 电量仍会恒为 0%"
 fi
 
+# ★ 恢复原厂 ever_100 满电锁定（2026-12-10 REA逆向确认）
+#   原厂内核有 [100percent-ever100] 字符串，移植树完全没有。
+#   原厂 battery_update: if(bat_full && ever100) UI_SOC=100，满电后锁住显示。
+#   移植树缺这层锁 → 充99%拔电后 UI_SOC 直接跟随SOC掉到70%。
+#   纯源码补丁，保留移植树的JEITA/recharging改进，不碰被注释的死代码。
+if [ -f "$ROOT/scripts/patch_battery_ever100.py" ]; then
+    echo "--- 恢复原厂 ever_100 满电锁定（修充99%拔电掉70%）---"
+    "$PY" "$ROOT/scripts/patch_battery_ever100.py" . || die "ever_100 补丁失败"
+else
+    warn "scripts/patch_battery_ever100.py 不存在 —— 拔电后电量会掉到70%"
+fi
+
+# ★ 充电截止电压 CV 4.2V → 4.35V（2026-12-10 用户拆机确认电池规格）
+#   原厂 CV 表支持到 4384mV，移植树被砍到 4304mV 且配置 4200mV。
+#   补回原厂表尾 5 项 + 配置改 BATTERY_VOLT_04_350000_V(4350mV)。
+#   charging_set_cv_voltage 会 snap 到最近表值 4352000。
+#   ⚠️ 用户已确认：接受加速电池老化、失去原厂4.2V保守策略。
+if [ -f "$ROOT/scripts/patch_cv_4350.py" ]; then
+    echo "--- 充电截止电压 CV 4.2V → 4.35V（用户拆机确认）---"
+    "$PY" "$ROOT/scripts/patch_cv_4350.py" . || die "CV 4.35V 补丁失败"
+else
+    warn "scripts/patch_cv_4350.py 不存在 —— CV 仍为 4.2V"
+fi
+
 # ★ 电池容量（Qmax）配错：本机 7200mAh，内核按 4000mAh 累积库仑计。
 #   设备 DTB 里 battery = "ariel_battery"，dmesg 确认走的是
 #       ariel8_custom_battery_init()
@@ -835,22 +858,6 @@ if [ "${S3PRO_BT_BLUEZ:-0}" = "1" ]; then
     fi
 else
     echo "--- 蓝牙 bluez 补丁：已跳过（保持 MTK 私有帧模式 set_bluez(0)）---"
-fi
-
-# ★★★ 蓝牙 H4 分包修复（164 内核靠它，173 删了导致固件 ASSERT）
-# 2026-12-10 铁证: 164 内核有 S3PRO-BT-DIAG×7(含H4 merge), 蓝牙好;
-#                  173 内核该标记=0, 蓝牙坏。patch_bt_stp_diag.py 表面叫"诊断",
-#                  实则内含 H4 merge 修复 (OLD_WRITE/NEW_WRITE 里的 s3pro_h4_pending)。
-if [ -f "$ROOT/scripts/patch_bt_stp_diag.py" ]; then
-    echo "--- 蓝牙 H4 分包修复 + STP 诊断（蓝牙必需）---"
-    "$PY" "$ROOT/scripts/patch_bt_stp_diag.py" . || die "BT H4 merge 补丁失败"
-    if grep -q "S3PRO-BT-H4-MERGE" drivers/misc/mediatek/connectivity/common/common_main/linux/stp_chrdev_bt.c 2>/dev/null; then
-        echo "  [verify] H4 merge 已写入源码 ✓"
-    else
-        die "H4 merge 补丁未生效（源码里找不到 S3PRO-BT-H4-MERGE）"
-    fi
-else
-    die "scripts/patch_bt_stp_diag.py 不存在 —— 蓝牙会固件 ASSERT（不是可选项）"
 fi
 
 # ★ 补丁生效性验证（防"脚本跑了但没改到"）
@@ -1251,20 +1258,6 @@ if [ -f "$STOCK_BOOT" ]; then
     sha256sum "$OUT/boot.img" | tee "$OUT/boot.sha256"
 else
     warn "没有 inputs/boot.img，只输出裸内核，不生成可刷的 boot.img"
-fi
-
-# ★★★ 强制 4096 对齐（所有打包步骤完成后；MTK boot 分区按 4K 块刷写）
-if [ -f "$OUT/boot.img" ]; then
-    BS=$(stat -c%s "$OUT/boot.img" 2>/dev/null || echo 0)
-    REM=$((BS % 4096))
-    if [ "$REM" -ne 0 ]; then
-        PAD=$((4096 - REM))
-        echo "  boot.img 非 4K 对齐（$BS % 4096 = $REM），补 $PAD 字节"
-        head -c "$PAD" /dev/zero >> "$OUT/boot.img"
-        echo "  对齐后: $(stat -c%s "$OUT/boot.img") 字节（$(($(stat -c%s "$OUT/boot.img")/4096)) 块）"
-    else
-        echo "  boot.img 已 4K 对齐（$((BS/4096)) 块）"
-    fi
 fi
 
 {
