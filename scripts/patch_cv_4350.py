@@ -42,6 +42,18 @@ CV_TABLE_NEW = (
 CV_VALUE_ANCHOR = "\t.battery_cv_voltage = BATTERY_VOLT_04_200000_V,"
 CV_VALUE_NEW = "\t.battery_cv_voltage = BATTERY_VOLT_04_350000_V,  /* S3PRO: CV 4.35V */"
 
+# JEITA 常温区间 CV：也必须改，否则充电时 JEITA 会用这俩覆盖 battery_cv_voltage
+# 设备温度 20-26°C 正好落在 pos_15_to_pos_45 或 pos_0_to_pos_15 区间
+# 高温区间(>45°C)保持 4.1V 安全保护，不动
+JEITA_ANCHOR = (
+    "\t.jeita_temp_pos_15_to_pos_45_cv_voltage = BATTERY_VOLT_04_200000_V,\n"
+    "\t.jeita_temp_pos_0_to_pos_15_cv_voltage = BATTERY_VOLT_04_200000_V,"
+)
+JEITA_NEW = (
+    "\t.jeita_temp_pos_15_to_pos_45_cv_voltage = BATTERY_VOLT_04_350000_V,  /* S3PRO: 4.35V */\n"
+    "\t.jeita_temp_pos_0_to_pos_15_cv_voltage = BATTERY_VOLT_04_350000_V,  /* S3PRO: 4.35V */"
+)
+
 
 def patch_file(path, anchor, new, label, already_marker, changes):
     if not os.path.exists(path):
@@ -73,6 +85,7 @@ def main():
         for path, anchor, label in [
             (cv_path, CV_TABLE_ANCHOR, "CV表补回原厂尾部"),
             (bat_path, CV_VALUE_ANCHOR, "CV配置4.2V→4.35V"),
+            (bat_path, JEITA_ANCHOR, "JEITA常温CV→4.35V"),
         ]:
             if not os.path.exists(path):
                 print("[dry] 缺失文件:", path)
@@ -86,6 +99,8 @@ def main():
                "S3PRO: CV 4.35V", changes)
     patch_file(bat_path, CV_VALUE_ANCHOR, CV_VALUE_NEW, "CV配置4.2V→4.35V",
                "battery_cv_voltage = BATTERY_VOLT_04_350000_V", changes)
+    patch_file(bat_path, JEITA_ANCHOR, JEITA_NEW, "JEITA常温CV→4.35V",
+               "jeita_temp_pos_15_to_pos_45_cv_voltage = BATTERY_VOLT_04_350000_V", changes)
     print("[ok] CV 4.35V 补丁完成：%s" % ", ".join(changes))
 
 
