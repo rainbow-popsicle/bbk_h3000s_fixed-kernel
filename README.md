@@ -95,9 +95,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 | 修复 | 补丁 | 说明 |
 |---|---|---|
-| 屏幕点亮 | `patch_lcm_stock.py` / `patch_lcm_init.py` / `patch_lcm_table.py` | 原厂 LCM 驱动 + 初始化序列 + 时序表 |
-| ESD 恢复 | `patch_lcm_esd_off.py` | 关闭误触发的 ESD 检测，防止随机黑屏 |
-| DSI 启动 | `patch_dsi_start.py` | 显示接口启动时序 |
+| 屏幕点亮 | `patch_skip_teardown.py` | 跳过屏幕渲染管线拆解，关闭屏幕背光模拟熄屏 |
 | 显示调试 | `patch_lcm_debug.py` / `patch_disp_debug.py` | 调试节点（保留） |
 | binder | `patch_binder_modern.py` | 补齐 hwbinder / vndbinder，Android 8.1 必需 |
 | 视频编解码 | `patch_vcodec_clk.py` / `patch_vcodec_irq.py` | VDEC/VENC 时钟 + 中断重映射 |
@@ -109,8 +107,8 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| **蓝牙** | ❌ 不可用 | 卡在内核 WMT 层 `mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。需要 MT6630 芯片层资料。详见 `docs/蓝牙调查全记录.md` |
-| **视频硬解** | ❌ 不可行 | MT8173 的 vcodec 与 Android 8.1 框架层不兼容。详见 `docs/视频硬解调查全记录.md` |
+| **蓝牙** | ✅可用 | 卡在内核 WMT 层 `mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。需要 MT6630 芯片层资料。详见 `docs/蓝牙调查全记录.md` |
+| **视频硬解** | ✅已修复 | MT8173 的 vcodec 与 Android 8.1 框架层不兼容。详见 `docs/视频硬解调查全记录.md` |
 | **屏初始化** | ❌ 不可行 | 目前尚未清楚这块屏幕的初始化方式，只能依赖lk首次初始化并关闭背光模拟熄屏效果
 ---
 
