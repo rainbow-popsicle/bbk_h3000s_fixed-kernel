@@ -84,7 +84,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
-    patch_cv_4350.py ocv_data.py \
+    patch_cv_4350.py patch_bt_h4_merge.py ocv_data.py \
     patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -856,6 +856,18 @@ if [ -f "$ROOT/scripts/patch_vcodec_irq.py" ]; then
     "$PY" "$ROOT/scripts/patch_vcodec_irq.py" . || die "vcodec IRQ 补丁失败"
 else
     warn "scripts/patch_vcodec_irq.py 不存在 —— 硬解仍会 WAIT timeout 卡死"
+fi
+
+# ★ MT6630 蓝牙 H4 分包修复（2026-12-10 从 bt_diag 脚本提取，去掉诊断日志）
+#   根因: HAL 把 HCI 命令拆两次 write(1B H4头)+(命令体)，内核封装成独立 STP 包
+#         → 固件 ASSERT hcit_mtk_stp.c #2452
+#   修法: BT_write 里缓存单字节 H4 头，下次 write 合并后再发。
+#   只保留 H4 合并逻辑，不含原诊断脚本的 print_hex_dump（避免日志刷屏）。
+if [ -f "$ROOT/scripts/patch_bt_h4_merge.py" ]; then
+    echo "--- MT6630 蓝牙 H4 分包修复（无诊断日志）---"
+    "$PY" "$ROOT/scripts/patch_bt_h4_merge.py" . || die "BT H4 合并补丁失败"
+else
+    warn "scripts/patch_bt_h4_merge.py 不存在 —— BT H4 分包 ASSERT 仍会复现"
 fi
 
 # ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
