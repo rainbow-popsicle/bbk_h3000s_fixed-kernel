@@ -83,7 +83,7 @@ for s in \
     patch_gt911_touch.py patch_gt911_keys.py \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
-    patch_battery_ocv.py patch_battery_rtc.py patch_charge_current.py ocv_data.py \
+    patch_battery_ocv.py ocv_data.py \
     patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -632,29 +632,6 @@ if [ -f "$ROOT/scripts/patch_battery_soc.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_soc.py" . || die "电量 SOC 补丁失败"
 else
     warn "scripts/patch_battery_soc.py 不存在 —— 电量仍会恒为 0%"
-fi
-
-# ★ 恢复原厂 RTC 电量保存（2026-12-10）
-#   原厂 battery_update() 每次把 UI_SOC 写回 RTC，移植树 mt81xx 路径漏了。
-#   后果：RTC 永远停在开机虚高值 → 重启跳变 + 充不满99% + 拔电快速掉电。
-#   实测证据：开机 dod_init RTC=69，而关机前真实电量只有 51%。
-if [ -f "$ROOT/scripts/patch_battery_rtc.py" ]; then
-    echo "--- 恢复原厂 RTC 电量保存（修重启跳变/充不满）---"
-    "$PY" "$ROOT/scripts/patch_battery_rtc.py" . || die "RTC 电量保存补丁失败"
-else
-    warn "scripts/patch_battery_rtc.py 不存在 —— RTC 电量不更新，重启仍会跳变"
-fi
-
-# ★ 非标准充电器电流限制 1.5A → 2A（2026-12-10 实测确认）
-#   第三方充电器被识别成 NONSTANDARD_CHARGER，走 non_std_ac_charger_current
-#   = 1500mA，实测充电最大只有 1.6A。原厂 STANDARD_CHARGER 本来就是 2A。
-#   bq24196 硬件支持 2.24A，电池 7200mAh（2A=0.28C 安全）。
-#   实机验证：写 Custom_Charging_Current=200000 后 ICHG 寄存器达 1984mA。
-if [ -f "$ROOT/scripts/patch_charge_current.py" ]; then
-    echo "--- 非标准充电器电流 1.5A → 2A ---"
-    "$PY" "$ROOT/scripts/patch_charge_current.py" . || die "充电电流补丁失败"
-else
-    warn "scripts/patch_charge_current.py 不存在 —— 充电器仍限 1.5A"
 fi
 
 # ★ 电池容量（Qmax）配错：本机 7200mAh，内核按 4000mAh 累积库仑计。
