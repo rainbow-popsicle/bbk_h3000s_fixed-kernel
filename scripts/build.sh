@@ -496,9 +496,15 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
         "$PY" "$ROOT/scripts/patch_boe_gpio_fix.py" "$ROOT" || die "BOE GPIO 修复失败"
     fi
     # LK 时序复刻：RESET 低脉宽 2ms -> 12ms（LK 权威值），面板复位充分
-    if [ "${BOE_LK_TIMING:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lk_timing.py" ]; then
-        echo "--- BOE 上电/RESET 时序对齐 LK（默认开）---"
+    # ★ 2026-12-13 纠正：用户逐指令反汇编证实 LOS14.1 kernel 的 lcm_resume
+    # RESET 时序是 5/2/15ms（enp2/enn15/rst高5低2高15），与我改之前的 BOE 驱动
+    # 完全一致；我错把 LK bootloader 的 12/12/32ms 当成 kernel 值，第13轮改错了。
+    # 回退到基线 5/2/15ms（对齐原厂 kernel）。
+    if [ "${BOE_LK_TIMING:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lk_timing.py" ]; then
+        echo "--- BOE 上电/RESET 时序对齐 LK（已证实错误，默认关）---"
         "$PY" "$ROOT/scripts/patch_boe_lk_timing.py" "$ROOT" || die "BOE LK 时序补丁失败"
+    else
+        echo "跳过 BOE LK 时序（BOE_LK_TIMING=${BOE_LK_TIMING:-0}，保持原厂 kernel 5/2/15ms）"
     fi
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
@@ -1239,7 +1245,7 @@ CHECK_MARKS=""
 [ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
 [ "${RESUME_ORDER:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
 [ "${BOE_GPIO_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_GPIO_FIX"
-[ "${BOE_LK_TIMING:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LK_TIMING"
+[ "${BOE_LK_TIMING:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LK_TIMING"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
