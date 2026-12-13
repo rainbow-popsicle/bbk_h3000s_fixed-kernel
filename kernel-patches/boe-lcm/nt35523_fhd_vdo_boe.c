@@ -207,8 +207,13 @@ static void lcm_get_params(LCM_PARAMS *params)
 	params->dsi.ufoe_params.lr_mode_en = 1;
 
 	/* Keep the panel alive across ESD / power cycles. */
-	params->dsi.esd_check_enable = 1;
-	params->dsi.customization_esd_check_enable = 1;
+	/* S3PRO_ROOTCAKE: 关掉面板 ESD 自检。
+	 * 实测：video mode 下 DCS 回读短路，ESD 线程误判面板异常，
+	 * 反复 esd_recovery（ddp_dsi_stop→start）把已点亮的显示打回黑屏
+	 * （mutex0_en/dsi_start 被 stop 清 0）。作者内核 esd_recovery=0。
+	 * 关掉这个坏掉的检测机制，切断 recovery 死循环。 */
+	params->dsi.esd_check_enable = 0;
+	params->dsi.customization_esd_check_enable = 0;
 	params->dsi.lcm_esd_check_table[0].cmd = 0xB7;
 	params->dsi.lcm_esd_check_table[0].count = 1;
 	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x00;
