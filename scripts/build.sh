@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_gpio_fix.py patch_boe_lk_timing.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_resume_order.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_gpio_fix.py patch_boe_lk_timing.py patch_boe_table23.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_resume_order.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -505,6 +505,11 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
         "$PY" "$ROOT/scripts/patch_boe_lk_timing.py" "$ROOT" || die "BOE LK 时序补丁失败"
     else
         echo "跳过 BOE LK 时序（BOE_LK_TIMING=${BOE_LK_TIMING:-0}，保持原厂 kernel 5/2/15ms）"
+    fi
+    # 原厂 23 项 BOE 表（用户逐指令反汇编证实：vendor id=0/pio89=0 走此表）
+    if [ "${BOE_TABLE23:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_table23.py" ]; then
+        echo "--- BOE 初始化表换成原厂 23 项（默认开）---"
+        "$PY" "$ROOT/scripts/patch_boe_table23.py" "$ROOT" || die "BOE 23项表补丁失败"
     fi
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
@@ -1246,6 +1251,7 @@ CHECK_MARKS=""
 [ "${RESUME_ORDER:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
 [ "${BOE_GPIO_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_GPIO_FIX"
 [ "${BOE_LK_TIMING:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LK_TIMING"
+[ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
