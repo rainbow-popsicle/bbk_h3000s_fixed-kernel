@@ -95,6 +95,8 @@ OLD_RST = '''\t\t/* Reset: high -> low -> high (matches reversed 0x458420). */
 \t\tMDELAY(15);'''
 NEW_RST = '''\t\t/* S3PRO_BOE_GPIO_FIX: 按原厂 legacy 驱动同步拉两个复位脚。
 \t\t * 单拉一个复位脚无法让面板从 deep sleep 复位。 */
+\t\tpr_alert("[S3PRO_BOE_GPIO_FIX] rst=%d rst_new=%d enp=%d enn=%d\\n",
+\t\t\t GPIO_LCD_RST, GPIO_LCD_RST_NEW, GPIO_LCD_ENP, GPIO_LCD_ENN);
 \t\tif (GPIO_LCD_RST > 0) {
 \t\t\tlcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
 \t\t\tif (GPIO_LCD_RST_NEW > 0)
@@ -165,6 +167,7 @@ def main():
         "resume双拉": chk.count("GPIO_LCD_RST_NEW, GPIO_OUT_ONE") >= 2,
         "suspend双拉低": "GPIO_LCD_RST_NEW, GPIO_OUT_ZERO" in chk,
         "gpio_request有保护": "if (GPIO_LCD_RST > 0)" in chk,
+        "pr_alert标记": 'pr_alert("[S3PRO_BOE_GPIO_FIX]' in chk,
     }
     for k, v in checks.items():
         print("  [%s] %s" % ("OK" if v else "FAIL", k))
