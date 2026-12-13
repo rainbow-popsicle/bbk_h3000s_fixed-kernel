@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -491,6 +491,21 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
     echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
+fi
+
+# ---- 显示诊断 + suspend 顺序修复（DISP_DIAG，默认开）----
+# 恢复前人验证过的 patch_disp_debug.py：
+#   * 修复：把面板 sleep-in(0x28/0x10) 提前到关闭 DSI/CMDQ 之前发出，
+#     避免命令无数据通路被丢弃、面板清醒态被硬断电导致内部状态机紊乱。
+#   * 诊断：config/start/stop/trigger 四阶段自动打印 MUTEX0/RDMA0/DSI 寄存器
+#     (S3PRO_PATH/S3PRO_REG)，并提供 /sys/kernel/debug/s3pro_dsi_dump 手动快照、
+#     s3pro_cmd_mode_init 运行时开关（默认0=不切CMD模式，无CPU裸写风险）。
+# 不想要就设 DISP_DIAG=0。
+if [ "${DISP_DIAG:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_disp_debug.py" ]; then
+    echo "--- 显示诊断 + suspend 顺序修复（默认开）---"
+    "$PY" "$ROOT/scripts/patch_disp_debug.py" . || die "显示诊断补丁失败"
+else
+    echo "跳过显示诊断（DISP_DIAG=${DISP_DIAG:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
@@ -1110,6 +1125,7 @@ CHECK_MARKS=""
 # 显示相关：兜底补丁 + 逆向 BOE 屏驱
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
+[ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
