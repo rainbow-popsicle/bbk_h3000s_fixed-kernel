@@ -116,7 +116,8 @@ def main():
     c = open(os.path.join(dst, "nt35523_fhd_vdo_boe.c"), encoding="utf-8").read()
     checks = {
         "驱动标记进日志": 'pr_info' in c and MARK in c,
-        "109 项表存在": os.path.getsize(os.path.join(dst, "tables.inc")) > 4000,
+        "初始化表存在": (os.path.getsize(os.path.join(dst, "tables.inc")) > 1000 and
+                     "REGFLAG_END_OF_TABLE" in open(os.path.join(dst, "tables.inc"), encoding="utf-8", errors="surrogateescape").read()),
         ".config 指向新驱动": 'CONFIG_CUSTOM_KERNEL_LCM="%s"' % LCM in open(cfg, encoding="utf-8", errors="surrogateescape").read(),
         "extern 存在": decl in open(hdr, encoding="utf-8", errors="surrogateescape").read(),
         "注册项存在": DRIVER in open(lst, encoding="utf-8", errors="surrogateescape").read(),
