@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -518,6 +518,18 @@ if [ "${DSI_START_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dsi_start_fix.py
     "$PY" "$ROOT/scripts/patch_dsi_start_fix.py" . || die "DSI_Start 根治补丁失败"
 else
     echo "跳过 DSI_Start 根治（DSI_START_FIX=${DSI_START_FIX:-1}）"
+fi
+
+# ---- ★根治核心：去掉 resume 的 wait token（RESUME_NO_WAIT，默认开）----
+# 前人逐指令反汇编 LOS 14.1（457条）证明：LOS 的 resume 里【没有】
+# _cmdq_insert_wait_frame_done_token()，而我们的有。这是死锁链里唯一软件差异。
+# 这一句往 config 队列插"等事件53"，但事件53需 DSI 送帧；DSI_START=0 时
+# 永远不来 → config 队列卡死 → MUTEX 不 enable → 黑屏。去掉它对齐 LOS。
+if [ "${RESUME_NO_WAIT:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_no_wait_token.py" ]; then
+    echo "--- resume 去 wait token（对齐 LOS 14.1，默认开）---"
+    "$PY" "$ROOT/scripts/patch_resume_no_wait_token.py" . || die "resume 去 wait token 失败"
+else
+    echo "跳过 resume 去 wait token（RESUME_NO_WAIT=${RESUME_NO_WAIT:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
