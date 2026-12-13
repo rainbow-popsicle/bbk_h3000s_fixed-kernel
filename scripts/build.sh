@@ -534,14 +534,19 @@ fi
 
 # ---- ★根治核心：去掉 resume 的 wait token（RESUME_NO_WAIT，默认开）----
 # 前人逐指令反汇编 LOS 14.1（457条）证明：LOS 的 resume 里【没有】
-# _cmdq_insert_wait_frame_done_token()，而我们的有。这是死锁链里唯一软件差异。
-# 这一句往 config 队列插"等事件53"，但事件53需 DSI 送帧；DSI_START=0 时
-# 永远不来 → config 队列卡死 → MUTEX 不 enable → 黑屏。去掉它对齐 LOS。
-if [ "${RESUME_NO_WAIT:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_no_wait_token.py" ]; then
-    echo "--- resume 去 wait token（对齐 LOS 14.1，默认开）---"
+# ★★ 2026-12-13 纠正：本补丁基于错误基址 0x4a2e54 得出"LOS 无 wait token"的结论，
+# 该结论是错的。用户用正确基址 0x422e54 逐指令反汇编 LOS 14.1 primary_display_resume
+# （459 条、三重校验通过）证实：原厂在 0x4233fc 明确调用了
+# _cmdq_insert_wait_frame_done_token()，紧接着 start_trigger_loop。
+# 因此删掉这一句是错误改动，默认关闭本补丁，恢复原厂 wait token。
+# 原错误注释保留供参考：
+#   这一句往 config 队列插"等事件53"，但事件53需 DSI 送帧；DSI_START=0 时
+#   永远不来 → config 队列卡死 → MUTEX 不 enable → 黑屏。去掉它对齐 LOS。
+if [ "${RESUME_NO_WAIT:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_no_wait_token.py" ]; then
+    echo "--- resume 去 wait token（已证实错误，默认关）---"
     "$PY" "$ROOT/scripts/patch_resume_no_wait_token.py" . || die "resume 去 wait token 失败"
 else
-    echo "跳过 resume 去 wait token（RESUME_NO_WAIT=${RESUME_NO_WAIT:-1}）"
+    echo "跳过 resume 去 wait token（RESUME_NO_WAIT=${RESUME_NO_WAIT:-0}，保留原厂 wait token）"
 fi
 
 # ---- MIPITX-on 分支恢复 DSI video mode（根治黑屏的最后一环）----
@@ -573,11 +578,11 @@ fi
 # resume 重启卡在等 MUTEX0_STREAM_EOF；前人补丁已改成无条件点火。
 # 当年实测无效是因为 DSI 还在 CMD mode + RDMA 无 framebuffer（现已修好），
 # 现在所有配置对了，只差这把火。
-if [ "${VIDEO_EOF:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_vdo_eof_event.py" ]; then
-    echo "--- video mode 首帧点火（默认开）---"
+if [ "${VIDEO_EOF:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_vdo_eof_event.py" ]; then
+    echo "--- video mode 首帧点火（已证实原厂无此动作，默认关）---"
     "$PY" "$ROOT/scripts/patch_vdo_eof_event.py" . || die "video EOF 点火补丁失败"
 else
-    echo "跳过 video EOF 点火（VIDEO_EOF=${VIDEO_EOF:-1}）"
+    echo "跳过 video EOF 点火（VIDEO_EOF=${VIDEO_EOF:-0}，对齐原厂：无软件点火）"
 fi
 
 # ---- video_kick 诊断节点(黑屏态手动 force trigger, 定位首帧问题)----
@@ -602,11 +607,11 @@ fi
 # 原顺序推表时 MIPI 时钟关，命令被丢弃，面板收不到 sleep-out 睡死。
 # LK 先开时钟再推表；此补丁把 lcm_resume 挪到 path_trigger 之后、
 # start_trigger_loop 之前（前人验证的唯一安全位置）。
-if [ "${RESUME_ORDER:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_order.py" ]; then
-    echo "--- lcm_resume 挪到时钟启动后（对齐 LK，默认开）---"
+if [ "${RESUME_ORDER:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_order.py" ]; then
+    echo "--- lcm_resume 挪到时钟启动后（已证实与原厂顺序不符，默认关）---"
     "$PY" "$ROOT/scripts/patch_resume_order.py" . || die "resume_order 补丁失败"
 else
-    echo "跳过 resume_order（RESUME_ORDER=${RESUME_ORDER:-1}）"
+    echo "跳过 resume_order（RESUME_ORDER=${RESUME_ORDER:-0}，保持原厂 config→lcm_resume→start 顺序）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
@@ -1227,12 +1232,12 @@ CHECK_MARKS=""
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 [ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
-[ "${RESUME_NO_WAIT:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_WAIT_TOKEN"
+[ "${RESUME_NO_WAIT:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_WAIT_TOKEN"
 [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
-[ "${VIDEO_EOF:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
+[ "${VIDEO_EOF:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
 [ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
-[ "${RESUME_ORDER:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
+[ "${RESUME_ORDER:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
 [ "${BOE_GPIO_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_GPIO_FIX"
 [ "${BOE_LK_TIMING:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LK_TIMING"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
