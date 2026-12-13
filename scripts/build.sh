@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -574,6 +574,16 @@ if [ "${VIDEO_KICK:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_video_kick.py" ]; t
     "$PY" "$ROOT/scripts/patch_video_kick.py" . || die "video_kick 诊断补丁失败"
 else
     echo "跳过 video_kick 诊断（VIDEO_KICK=${VIDEO_KICK:-1}）"
+fi
+
+# ---- suspend 不停 CMDQ trigger loop（对齐 LOS 14.1，防止面板睡死）----
+# 实锤：健康态 trig=0x440(RX_LPDT=1 面板有响应)，suspend 后 trig=0(面板睡死)。
+# LOS 14.1 的 suspend 从不调 _cmdq_stop_trigger_loop，loop 全程活着保持帧流。
+if [ "${NO_STOP_LOOP:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_no_stop_loop.py" ]; then
+    echo "--- suspend 不停 trigger loop（对齐 LOS 14.1，默认开）---"
+    "$PY" "$ROOT/scripts/patch_no_stop_loop.py" . || die "no_stop_loop 补丁失败"
+else
+    echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
@@ -1198,6 +1208,7 @@ CHECK_MARKS=""
 [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
 [ "${VIDEO_EOF:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
+[ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
