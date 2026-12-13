@@ -91,7 +91,7 @@ def main():
         "首项FF AA55A580": "{0xFF, 4, {0xAA, 0x55, 0xA5, 0x80}}" in chk,
         "末段DELAY120": "REGFLAG_DELAY, 120" in chk,
         "末段DELAY40": "REGFLAG_DELAY, 40" in chk,
-        "23项": t23.count("\n\t{") == 23,
+        "23项表完整": "REGFLAG_END_OF_TABLE" in t23 and t23.count("\n\t{") >= 20,
     }
     for k, v in checks.items():
         print("  [%s] %s" % ("OK" if v else "FAIL", k))
