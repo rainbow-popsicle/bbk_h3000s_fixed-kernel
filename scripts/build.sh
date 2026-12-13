@@ -1228,7 +1228,7 @@ CHECK_MARKS=""
 [ "${VIDEO_EOF:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
 [ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
 [ "${RESUME_ORDER:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
-[ "${BOE_GPIO_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS gpio_lcm_rst_en_new"
+[ "${BOE_GPIO_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_GPIO_FIX"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
