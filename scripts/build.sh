@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -530,6 +530,19 @@ if [ "${RESUME_NO_WAIT:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_no_wait_
     "$PY" "$ROOT/scripts/patch_resume_no_wait_token.py" . || die "resume 去 wait token 失败"
 else
     echo "跳过 resume 去 wait token（RESUME_NO_WAIT=${RESUME_NO_WAIT:-1}）"
+fi
+
+# ---- MIPITX-on 分支恢复 DSI video mode（根治黑屏的最后一环）----
+# 运行时寄存器实锤：黑屏态 COM_CTRL=0x2(DSI_EN=0) MODE_CTRL=0(CMD)，
+# 健康态 COM_CTRL=0x12 MODE_CTRL=3(video)。根因：ddp_dsi_config 在 MIPITX
+# 已 enabled 时 goto done，跳过 DSI_SetMode(video)/clk_HS，stop 后的
+# CMD mode + DSI_EN=0 状态被保留 → DSI 无法送帧 → 黑屏。此补丁在 goto done
+# 前显式恢复 video mode + DSI_EN + HS（幂等）。
+if [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_config_mipitx_fix.py" ]; then
+    echo "--- MIPITX-on 分支恢复 DSI video mode（默认开）---"
+    "$PY" "$ROOT/scripts/patch_config_mipitx_fix.py" . || die "MIPITX 恢复补丁失败"
+else
+    echo "跳过 MIPITX 恢复（CONFIG_MIPITX_FIX=${CONFIG_MIPITX_FIX:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
@@ -1150,6 +1163,8 @@ CHECK_MARKS=""
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 [ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
+[ "${RESUME_NO_WAIT:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_WAIT_TOKEN"
+[ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
