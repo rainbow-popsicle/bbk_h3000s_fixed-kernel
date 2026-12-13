@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -506,6 +506,18 @@ if [ "${DISP_DIAG:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_disp_debug.py" ]; th
     "$PY" "$ROOT/scripts/patch_disp_debug.py" . || die "显示诊断补丁失败"
 else
     echo "跳过显示诊断（DISP_DIAG=${DISP_DIAG:-1}）"
+fi
+
+# ---- ★根治：ddp_dsi_start 补 DSI_Start（DSI_START_FIX，默认开）----
+# 运行时实锤（诊断内核实测）：唤醒后 com/mode/phylc/timing 全恢复到健康值，
+# 唯独 dsi_start=0 / mutex0_en=0 → DSI 从未起送 → 事件53不来 → CMDQ死锁。
+# ddp_dsi_start 原本只清 START 不置1；这里在 start 末尾显式拉起，
+# 打破"START=0 ↔ 等事件53"死锁闭环。不想要设 DSI_START_FIX=0。
+if [ "${DSI_START_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dsi_start_fix.py" ]; then
+    echo "--- DSI_Start 根治补丁（默认开）---"
+    "$PY" "$ROOT/scripts/patch_dsi_start_fix.py" . || die "DSI_Start 根治补丁失败"
+else
+    echo "跳过 DSI_Start 根治（DSI_START_FIX=${DSI_START_FIX:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
