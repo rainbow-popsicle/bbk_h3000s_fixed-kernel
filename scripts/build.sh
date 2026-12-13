@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_resume_order.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -584,6 +584,17 @@ if [ "${NO_STOP_LOOP:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_no_stop_loop.py" 
     "$PY" "$ROOT/scripts/patch_no_stop_loop.py" . || die "no_stop_loop 补丁失败"
 else
     echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-1}）"
+fi
+
+# ---- 把 lcm_resume 挪到 DSI 时钟/流启动之后（LK 顺序）----
+# 原顺序推表时 MIPI 时钟关，命令被丢弃，面板收不到 sleep-out 睡死。
+# LK 先开时钟再推表；此补丁把 lcm_resume 挪到 path_trigger 之后、
+# start_trigger_loop 之前（前人验证的唯一安全位置）。
+if [ "${RESUME_ORDER:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_order.py" ]; then
+    echo "--- lcm_resume 挪到时钟启动后（对齐 LK，默认开）---"
+    "$PY" "$ROOT/scripts/patch_resume_order.py" . || die "resume_order 补丁失败"
+else
+    echo "跳过 resume_order（RESUME_ORDER=${RESUME_ORDER:-1}）"
 fi
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
@@ -1209,6 +1220,7 @@ CHECK_MARKS=""
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
 [ "${VIDEO_EOF:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
 [ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
+[ "${RESUME_ORDER:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
