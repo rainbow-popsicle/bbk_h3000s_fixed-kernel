@@ -83,19 +83,27 @@ static int lcm_vgp_regulator_init(void)
 
 static void lcm_vgp_enable(void)
 {
+\tint ret;
 \tif (!s3pro_vgp_ready || !lcm_vgp_regulator)
 \t\treturn;
-\tif (!regulator_is_enabled(lcm_vgp_regulator))
-\t\tregulator_enable(lcm_vgp_regulator);
+\tif (regulator_is_enabled(lcm_vgp_regulator))
+\t\treturn;
+\tret = regulator_enable(lcm_vgp_regulator);
+\tif (ret)
+\t\tpr_info("[S3PRO_VGP_REGULATOR] enable failed (%d)\\n", ret);
 \tMDELAY(20);   /* original: mdelay(20) after enable */
 }
 
 static void lcm_vgp_disable(void)
 {
+\tint ret;
 \tif (!s3pro_vgp_ready || !lcm_vgp_regulator)
 \t\treturn;
-\tif (regulator_is_enabled(lcm_vgp_regulator))
-\t\tregulator_disable(lcm_vgp_regulator);
+\tif (!regulator_is_enabled(lcm_vgp_regulator))
+\t\treturn;
+\tret = regulator_disable(lcm_vgp_regulator);
+\tif (ret)
+\t\tpr_info("[S3PRO_VGP_REGULATOR] disable failed (%d)\\n", ret);
 \tMDELAY(5);
 }
 
