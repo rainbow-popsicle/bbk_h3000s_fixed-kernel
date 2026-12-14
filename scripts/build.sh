@@ -84,7 +84,8 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
-    patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py ocv_data.py \
+    patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
+    patch_dod_debug.py ocv_data.py \
     patch_skip_teardown.py patch_boe_gpio_fix.py patch_boe_lk_timing.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_resume_order.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -820,6 +821,17 @@ if [ -f "$ROOT/scripts/patch_cv_4350.py" ]; then
     "$PY" "$ROOT/scripts/patch_cv_4350.py" . || die "CV 4.35V 补丁失败"
 else
     warn "scripts/patch_cv_4350.py 不存在 —— CV 仍为 4.2V"
+fi
+
+# ★ 临时诊断：DOD 计算全参数日志（2026-12-14，抓完82%数据后删除）
+#   在 fgauge_update_dod 里加 KERN_ERR 日志，绕过 console 过滤。
+#   抓满电卡顿那一刻的 dod1/columb/DOD0/cap/aging/capH/tune/chg/cap_by_v/ui。
+#   只加日志不改算法，安全可逆。数据到手后整块删除即可。
+if [ -f "$ROOT/scripts/patch_dod_debug.py" ]; then
+    echo "--- DOD 诊断日志（临时，抓82%数据）---"
+    "$PY" "$ROOT/scripts/patch_dod_debug.py" . || die "DOD 诊断日志补丁失败"
+else
+    warn "scripts/patch_dod_debug.py 不存在 —— 无法抓DOD参数"
 fi
 
 # ★ 电池容量（Qmax）配错：本机 7200mAh，内核按 4000mAh 累积库仑计。
