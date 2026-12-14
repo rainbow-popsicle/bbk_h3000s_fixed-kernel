@@ -38,7 +38,9 @@ TARGET = "kernel-patches/boe-lcm/nt35523_fhd_vdo_boe.c"
 
 # 1) include
 OLD_INC = "#include <linux/debugfs.h>"
-NEW_INC = "#include <linux/debugfs.h>\n#include <linux/regulator/consumer.h>   /* S3PRO_VGP_REGULATOR */"
+NEW_INC = ("#include <linux/debugfs.h>\n"
+           "#include <linux/regulator/consumer.h>   /* S3PRO_VGP_REGULATOR */\n"
+           "#include <linux/of_platform.h>          /* S3PRO_VGP_REGULATOR: of_find_device_by_node */")
 
 # 2) 全局变量（插在 GPIO_LCD_ID 之后）
 OLD_VAR = """static unsigned int GPIO_LCD_ID;
@@ -58,15 +60,27 @@ static void lcm_vgp_disable(void);"""
 OLD_FN = """static void lcm_init_power(void)
 {"""
 NEW_FN = """/* S3PRO_VGP_REGULATOR: ported from LOS14.1 lcm_vgp_regulator_init @0x458a30.
- * regulator_get(NULL,...) is used because this is a bare LCM_DRIVER (no dev pointer);
- * on failure we degrade gracefully to the original GPIO-only path. */
+ * v2: get the real consumer dev via the lcm DT node (soc:lcm platform_device)
+ * so regulator_get binds to the "reg-lcm-1v8-supply" phandle correctly.
+ * NULL dev (v1) returned a regulator that could not set_voltage (-EINVAL). */
 static int lcm_vgp_regulator_init(void)
 {
+\tstruct device_node *np;
+\tstruct platform_device *pdev = NULL;
 \tint ret;
 
 \tif (lcm_vgp_regulator)
 \t\treturn 0;
-\tlcm_vgp_regulator = regulator_get(NULL, "reg-lcm-1v8");
+\tnp = of_find_compatible_node(NULL, NULL, "mediatek,nt35523_fhd");
+\tpr_info("[S3PRO_VGP_REGULATOR] lcm DT node=%p\\n", np);
+\tif (np) {
+\t\tpdev = of_find_device_by_node(np);
+\t\tpr_info("[S3PRO_VGP_REGULATOR] lcm pdev=%p\\n", pdev);
+\t}
+\tif (pdev)
+\t\tlcm_vgp_regulator = regulator_get(&pdev->dev, "reg-lcm-1v8");
+\telse
+\t\tlcm_vgp_regulator = regulator_get(NULL, "reg-lcm-1v8");  /* last resort */
 \tif (IS_ERR(lcm_vgp_regulator)) {
 \t\tpr_info("[S3PRO_VGP_REGULATOR] get reg-lcm-1v8 failed (%ld), fallback GPIO\\n",
 \t\t\tPTR_ERR(lcm_vgp_regulator));
@@ -77,7 +91,8 @@ static int lcm_vgp_regulator_init(void)
 \tif (ret)
 \t\tpr_info("[S3PRO_VGP_REGULATOR] set_voltage 1.8V failed (%d)\\n", ret);
 \ts3pro_vgp_ready = 1;
-\tpr_info("[S3PRO_VGP_REGULATOR] ready: reg-lcm-1v8 @1.8V\\n");
+\tpr_info("[S3PRO_VGP_REGULATOR] ready: reg-lcm-1v8 @1.8V (dev=%p)\\n",
+\t\tpdev ? &pdev->dev : NULL);
 \treturn 0;
 }
 
@@ -183,7 +198,10 @@ def main():
     checks = {
         "标记": MARK in chk,
         "regulator头": "regulator/consumer.h" in chk,
-        "regulator_get": 'regulator_get(NULL, "reg-lcm-1v8")' in chk,
+        "regulator_get": 'regulator_get(&pdev->dev, "reg-lcm-1v8")' in chk,
+        "of_find_device_by_node": "of_find_device_by_node(np)" in chk,
+        "of_platform头": "of_platform.h" in chk,
+        "lcm节点compatible": "mediatek,nt35523_fhd" in chk,
         "1.8V": "1800000" in chk,
         "enable调用": chk.count("lcm_vgp_enable();") >= 1,
         "disable调用": "lcm_vgp_disable();" in chk,
