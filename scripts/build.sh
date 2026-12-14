@@ -86,7 +86,7 @@ for s in \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_dod_debug.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_gpio_fix.py patch_boe_lk_timing.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_resume_no_wait_token.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_vdo_eof_event.py patch_video_kick.py patch_no_stop_loop.py patch_resume_order.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -490,23 +490,9 @@ make ARCH=arm64 HOSTCC="$HOSTCC_FIX" HOSTCFLAGS="$HOSTCFLAGS_FIX" olddefconfig
 if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
     echo "--- 安装逆向 NT35523 BOE 屏驱（默认开）---"
     # ★ GPIO 名字修复必须在安装 BOE 屏驱之前：DTS 用的是 gpio_lcm_rst_en /
-    #   gpio_lcm_rst_en_new，而逆向驱动原来读 gpio_lcd_rst（DTS 中不存在），
-    #   导致 RESET/供电全是空操作、面板睡死不响应。
-    if [ "${BOE_GPIO_FIX:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_gpio_fix.py" ]; then
-        echo "--- 修正 BOE GPIO 名字映射 + 双复位脚（默认关，基于错误DTS假设）---"
-        "$PY" "$ROOT/scripts/patch_boe_gpio_fix.py" "$ROOT" || die "BOE GPIO 修复失败"
-    fi
-    # LK 时序复刻：RESET 低脉宽 2ms -> 12ms（LK 权威值），面板复位充分
-    # ★ 2026-12-13 纠正：用户逐指令反汇编证实 LOS14.1 kernel 的 lcm_resume
-    # RESET 时序是 5/2/15ms（enp2/enn15/rst高5低2高15），与我改之前的 BOE 驱动
-    # 完全一致；我错把 LK bootloader 的 12/12/32ms 当成 kernel 值，第13轮改错了。
-    # 回退到基线 5/2/15ms（对齐原厂 kernel）。
-    if [ "${BOE_LK_TIMING:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lk_timing.py" ]; then
-        echo "--- BOE 上电/RESET 时序对齐 LK（已证实错误，默认关）---"
-        "$PY" "$ROOT/scripts/patch_boe_lk_timing.py" "$ROOT" || die "BOE LK 时序补丁失败"
-    else
-        echo "跳过 BOE LK 时序（BOE_LK_TIMING=${BOE_LK_TIMING:-0}，保持原厂 kernel 5/2/15ms）"
-    fi
+    # 已证伪并删除的 BOE 补丁（2026-12-14，详见 docs/显示修复补丁状态表.md）：
+    #   patch_boe_gpio_fix.py   —— 基于错误 DTS 假设（设备用 h3000s.dts，GPIO 本就对）
+    #   patch_boe_lk_timing.py  —— 错把 LK bootloader 12/12/32ms 当 kernel 值（原厂 kernel 是 5/2/15ms）
     # 原厂 23 项 BOE 表（用户逐指令反汇编证实：vendor id=0/pio89=0 走此表）
     if [ "${BOE_TABLE23:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_table23.py" ]; then
         echo "--- BOE 初始化表换成原厂 23 项（默认开）---"
@@ -549,22 +535,9 @@ else
     echo "跳过 DSI_Start 根治（DSI_START_FIX=${DSI_START_FIX:-1}）"
 fi
 
-# ---- ★根治核心：去掉 resume 的 wait token（RESUME_NO_WAIT，默认开）----
-# 前人逐指令反汇编 LOS 14.1（457条）证明：LOS 的 resume 里【没有】
-# ★★ 2026-12-13 纠正：本补丁基于错误基址 0x4a2e54 得出"LOS 无 wait token"的结论，
-# 该结论是错的。用户用正确基址 0x422e54 逐指令反汇编 LOS 14.1 primary_display_resume
-# （459 条、三重校验通过）证实：原厂在 0x4233fc 明确调用了
-# _cmdq_insert_wait_frame_done_token()，紧接着 start_trigger_loop。
-# 因此删掉这一句是错误改动，默认关闭本补丁，恢复原厂 wait token。
-# 原错误注释保留供参考：
-#   这一句往 config 队列插"等事件53"，但事件53需 DSI 送帧；DSI_START=0 时
-#   永远不来 → config 队列卡死 → MUTEX 不 enable → 黑屏。去掉它对齐 LOS。
-if [ "${RESUME_NO_WAIT:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_no_wait_token.py" ]; then
-    echo "--- resume 去 wait token（已证实错误，默认关）---"
-    "$PY" "$ROOT/scripts/patch_resume_no_wait_token.py" . || die "resume 去 wait token 失败"
-else
-    echo "跳过 resume 去 wait token（RESUME_NO_WAIT=${RESUME_NO_WAIT:-0}，保留原厂 wait token）"
-fi
+# 已证伪并删除 patch_resume_no_wait_token.py（2026-12-14）：基于错误基址 0x4a2e54
+# 得出"LOS 无 wait token"的错误结论。用户正确基址 0x422e54 反汇编证实原厂在
+# 0x4233fc 明确调用 _cmdq_insert_wait_frame_done_token()，删它是错误改动。
 
 # ---- MIPITX-on 分支恢复 DSI video mode（根治黑屏的最后一环）----
 # 运行时寄存器实锤：黑屏态 COM_CTRL=0x2(DSI_EN=0) MODE_CTRL=0(CMD)，
@@ -590,17 +563,8 @@ else
     echo "跳过 resume RDMA framebuffer（RESUME_RDMA_FB=${RESUME_RDMA_FB:-1}）"
 fi
 
-# ---- video mode trigger loop 首帧点火（死锁最后一环）----
-# _cmdq_start_trigger_loop 里 video mode 的点火被 #if 0 关掉，suspend 停 loop 后
-# resume 重启卡在等 MUTEX0_STREAM_EOF；前人补丁已改成无条件点火。
-# 当年实测无效是因为 DSI 还在 CMD mode + RDMA 无 framebuffer（现已修好），
-# 现在所有配置对了，只差这把火。
-if [ "${VIDEO_EOF:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_vdo_eof_event.py" ]; then
-    echo "--- video mode 首帧点火（已证实原厂无此动作，默认关）---"
-    "$PY" "$ROOT/scripts/patch_vdo_eof_event.py" . || die "video EOF 点火补丁失败"
-else
-    echo "跳过 video EOF 点火（VIDEO_EOF=${VIDEO_EOF:-0}，对齐原厂：无软件点火）"
-fi
+# 已证伪并删除 patch_vdo_eof_event.py（2026-12-14）：LOS14.1 反汇编证实原厂
+# resume 里没有 cmdqCoreSetEvent 软件点火（0 处），这是多余动作。
 
 # ---- video_kick 诊断节点(黑屏态手动 force trigger, 定位首帧问题)----
 if [ "${VIDEO_KICK:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_video_kick.py" ]; then
@@ -620,16 +584,8 @@ else
     echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-1}）"
 fi
 
-# ---- 把 lcm_resume 挪到 DSI 时钟/流启动之后（LK 顺序）----
-# 原顺序推表时 MIPI 时钟关，命令被丢弃，面板收不到 sleep-out 睡死。
-# LK 先开时钟再推表；此补丁把 lcm_resume 挪到 path_trigger 之后、
-# start_trigger_loop 之前（前人验证的唯一安全位置）。
-if [ "${RESUME_ORDER:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_order.py" ]; then
-    echo "--- lcm_resume 挪到时钟启动后（已证实与原厂顺序不符，默认关）---"
-    "$PY" "$ROOT/scripts/patch_resume_order.py" . || die "resume_order 补丁失败"
-else
-    echo "跳过 resume_order（RESUME_ORDER=${RESUME_ORDER:-0}，保持原厂 config→lcm_resume→start 顺序）"
-fi
+# 已证伪并删除 patch_resume_order.py（2026-12-14）：LOS14.1 反汇编证实原厂
+# resume 顺序是 config→lcm_resume→start（0x423204→0x42326c→0x423334），基线本来就是对的。
 
 # ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
 # ★ 屏点不亮的真正原因（三个问题叠加，缺一不可）：
@@ -1260,14 +1216,9 @@ CHECK_MARKS=""
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 [ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
-[ "${RESUME_NO_WAIT:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_WAIT_TOKEN"
 [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
-[ "${VIDEO_EOF:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VDO_EOF"
 [ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
-[ "${RESUME_ORDER:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_ORDER"
-[ "${BOE_GPIO_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_GPIO_FIX"
-[ "${BOE_LK_TIMING:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LK_TIMING"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
 [ "${VGP_REGULATOR:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP_REGULATOR"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
