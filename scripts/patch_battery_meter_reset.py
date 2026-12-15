@@ -80,7 +80,8 @@ NEW = """s32 battery_meter_reset(bool bUI_SOC)
 \t/* 原厂内联 reset_parameter_car(): HW_RESET + 清零库仑基准 */
 \tbattery_meter_ctrl(BATTERY_METER_CMD_HW_RESET, NULL);
 \tgFG_columb = 0;
-\tgFG_pre_columb_count = 0;
+\t/* gFG_pre_columb_count 在 mt81xx 编译单元被 #ifdef 包住未声明，
+\t * 只是辅助统计(原厂+0x220)，不影响 DOD 主逻辑，跳过 */
 
 \t/* 原厂内联 reset_parameter_dod_full(): DOD0/DOD1 = 100 - ui
 \t * 满电 ui=100 → DOD=0 → 电量归一到100% */
