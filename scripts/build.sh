@@ -85,7 +85,7 @@ for s in \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
-    patch_battery_meter_reset.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
+    patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
     patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
@@ -797,6 +797,16 @@ if [ -f "$ROOT/scripts/patch_battery_meter_reset.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_meter_reset.py" . || die "battery_meter_reset 恢复补丁失败"
 else
     warn "scripts/patch_battery_meter_reset.py 不存在 —— 满电仍卡82%"
+fi
+
+# ★★ 修复电脑USB口只能100mA：VINDPM 4.60V→4.36V（2026-12-15 实时i2c实验实锤）
+#   VBUS带载跌到~4.43V < 4.60V阈值 → DPM降流到100mA。
+#   实验: 降到4.36V后电流8mA→1193mA。给USB线损留余量。
+if [ -f "$ROOT/scripts/patch_vindpm.py" ]; then
+    echo "--- 修电脑USB充电100mA (VINDPM 4.60→4.36V) ---"
+    "$PY" "$ROOT/scripts/patch_vindpm.py" . || die "VINDPM补丁失败"
+else
+    warn "scripts/patch_vindpm.py 不存在 —— 电脑USB仍100mA"
 fi
 
 # ★ 临时诊断：DOD 计算全参数日志（2026-12-14，抓完82%数据后删除）
