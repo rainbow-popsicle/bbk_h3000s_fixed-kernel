@@ -86,10 +86,9 @@ for s in \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_ulps_wakeup.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
-    patch_accdet_evsw.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_ramdisk.py \
     bootimg.py
@@ -575,14 +574,30 @@ else
     echo "跳过 video_kick 诊断（VIDEO_KICK=${VIDEO_KICK:-1}）"
 fi
 
-# ---- suspend 不停 CMDQ trigger loop（对齐 LOS 14.1，防止面板睡死）----
-# 实锤：健康态 trig=0x440(RX_LPDT=1 面板有响应)，suspend 后 trig=0(面板睡死)。
-# LOS 14.1 的 suspend 从不调 _cmdq_stop_trigger_loop，loop 全程活着保持帧流。
-if [ "${NO_STOP_LOOP:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_no_stop_loop.py" ]; then
-    echo "--- suspend 不停 trigger loop（对齐 LOS 14.1，默认开）---"
+# ---- suspend 不停 CMDQ trigger loop（★依据已被证伪，默认关闭）----
+# 2026-12-18 严肃核实（最终整合报告 §4）：原厂 LOS14.1 的
+# primary_display_suspend @0x4a9830 在 0x4a99d0【明确调用了】
+# _cmdq_stop_trigger_loop（证据：display_extra_disasm.txt:225）。
+# 本补丁"原厂不停 loop"的断言与二进制不符，注释掉 stop loop 是【偏离原厂】。
+# 默认改为 0（关闭，回归原厂 stop-loop 行为）；保留脚本仅供 A/B 对照：
+# 若打开后能绕开我方 stop-loop 后的死锁，那是另一个待查 bug，不是"对齐原厂"。
+# 注意：SKIP_TEARDOWN=1（默认）时 suspend 第一行就 return，本补丁是死代码。
+if [ "${NO_STOP_LOOP:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_no_stop_loop.py" ]; then
+    echo "--- suspend 不停 trigger loop（A/B 对照，依据已证伪，默认关）---"
     "$PY" "$ROOT/scripts/patch_no_stop_loop.py" . || die "no_stop_loop 补丁失败"
 else
-    echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-1}）"
+    echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-0}，对齐原厂 stop-loop）"
+fi
+
+# ---- ★ULPS_WAKEUP A/B 验证开关（默认关，报告 §3.3-3 要求）----
+# 把 DSI_SleepOut 的 ULPS_WAKEUP 0x22E09 -> 0x23000（健康态实测值）。
+# 严肃前提（2026-12-18 核实）：原厂也写 0x22e09、我方写入路径本已对齐原厂，
+# 所以这【不是修复】、只是 A/B 实验。默认 0，只有显式打开才生效。
+if [ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_ulps_wakeup.py" ]; then
+    echo "--- ULPS_WAKEUP A/B 实验：0x22E09 -> 0x23000（默认关）---"
+    "$PY" "$ROOT/scripts/patch_ulps_wakeup.py" . || die "ULPS_WAKEUP A/B 补丁失败"
+else
+    echo "跳过 ULPS_WAKEUP（ULPS_WAKEUP_FIX=${ULPS_WAKEUP_FIX:-0}，保持原厂值）"
 fi
 
 # 已证伪并删除 patch_resume_order.py（2026-12-14）：LOS14.1 反汇编证实原厂
@@ -644,6 +659,12 @@ fi
 # ★ 唯一的显示兜底：熄屏不拆管线（保留面板 LK 初始化状态）。
 #   150+ 版试错证明内核 resume 重建 DSI/PHY 会黑屏；在拿到匹配源码前，
 #   这是唯一能正常显示的方案。默认 SKIP_TEARDOWN=1（开机即兜底）。
+#   ★重要（2026-12-18 最终整合报告 §3.3-5）：SKIP_TEARDOWN=1 时
+#   primary_display_suspend 第一行就 return，因此 dsi_start_fix /
+#   config_mipitx_fix / resume_rdma_fb / no_stop_loop / ulps_wakeup 这些
+#   "根治"补丁在默认配置下【全是死代码】（suspend/resume 根本不走）。
+#   它们只在 SKIP_TEARDOWN=0 做受控实验时才有意义。不要用"刷了补丁屏幕好"
+#   来判断根治补丁生效——那只是 skip 兜底在起作用。
 if [ "${SKIP_TEARDOWN:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
     echo "--- 显示兜底：suspend 不拆管线（默认开）---"
     "$PY" "$ROOT/scripts/patch_skip_teardown.py" . || die "skip teardown 补丁失败"
@@ -954,19 +975,6 @@ else
     warn "scripts/patch_alsps_abs.py 不存在 —— 光感仍按 EV_REL 上报，HAL 收不到 lux"
 fi
 
-# ★ 3.5mm 耳机插入没反应：ACCDET input 设备补 EV_SW 上报
-#   根因（2026-12-17 实机定位）：本 ROM config_useDevInputEventForAudioJack=true，
-#   framework 的 WiredAccessoryManager 只走 input EV_SW 路径，不订阅 h2w switch
-#   uevent；但内核 ACCDET input 设备只上报媒体键，没有 EV_SW，两边错配 → 耳机
-#   插拔 framework 全程无感，音频路由恒为 SPEAKER。补丁给 ACCDET 补上
-#   SW_HEADPHONE_INSERT/SW_MICROPHONE_INSERT 上报，对齐 AOSP input 路径。
-if [ -f "$ROOT/scripts/patch_accdet_evsw.py" ]; then
-    echo "--- 给 ACCDET 补 EV_SW 上报（修耳机插入无反应）---"
-    "$PY" "$ROOT/scripts/patch_accdet_evsw.py" . || die "ACCDET EV_SW 补丁失败"
-else
-    warn "scripts/patch_accdet_evsw.py 不存在 —— 耳机插拔仍不会切音频"
-fi
-
 # ★ 霍尔皮套传感器（合盖休眠 / 开盖唤醒）
 #   原厂 3.18.35 在 kpd 里用 EINT 监听霍尔（字符串 hall_eint_register /
 #   "mediatek,hall-eint" / HALL report wakeup 都在原厂内核里）；
@@ -1120,20 +1128,6 @@ if [ -f "drivers/misc/mediatek/alsps/cm36686-new/cm36686.c" ]; then
     fi
 fi
 
-# 验证 ACCDET EV_SW 补丁（耳机插拔切音频）
-if [ -f "drivers/misc/mediatek/accdet/mt8173/accdet.c" ]; then
-    if grep -q "static void accdet_switch_and_report" drivers/misc/mediatek/accdet/mt8173/accdet.c; then
-        echo "  [verify] ACCDET EV_SW 上报函数已写入 ✓"
-    else
-        die "ACCDET EV_SW 补丁未生效（accdet.c 无 accdet_switch_and_report）"
-    fi
-    if grep -q "SW_HEADPHONE_INSERT, kpd_accdet_dev->swbit" drivers/misc/mediatek/accdet/mt8173/accdet.c; then
-        echo "  [verify] ACCDET EV_SW 能力位已声明 ✓"
-    else
-        die "ACCDET EV_SW 能力位补丁未生效"
-    fi
-fi
-
 # 同样的方式验证 Qmax 补丁
 if [ -f "drivers/power/mt81xx/mt_bm_data.c" ]; then
     if grep -q "q_max_pos_50 = 7200" drivers/power/mt81xx/mt_bm_data.c; then
@@ -1276,7 +1270,8 @@ CHECK_MARKS=""
 [ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
 [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
-[ "${NO_STOP_LOOP:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
+[ "${NO_STOP_LOOP:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
+[ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
 [ "${VGP_REGULATOR:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP_REGULATOR"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
