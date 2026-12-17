@@ -89,6 +89,7 @@ for s in \
     patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
+    patch_accdet_evsw.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_ramdisk.py \
     bootimg.py
@@ -953,6 +954,19 @@ else
     warn "scripts/patch_alsps_abs.py 不存在 —— 光感仍按 EV_REL 上报，HAL 收不到 lux"
 fi
 
+# ★ 3.5mm 耳机插入没反应：ACCDET input 设备补 EV_SW 上报
+#   根因（2026-12-17 实机定位）：本 ROM config_useDevInputEventForAudioJack=true，
+#   framework 的 WiredAccessoryManager 只走 input EV_SW 路径，不订阅 h2w switch
+#   uevent；但内核 ACCDET input 设备只上报媒体键，没有 EV_SW，两边错配 → 耳机
+#   插拔 framework 全程无感，音频路由恒为 SPEAKER。补丁给 ACCDET 补上
+#   SW_HEADPHONE_INSERT/SW_MICROPHONE_INSERT 上报，对齐 AOSP input 路径。
+if [ -f "$ROOT/scripts/patch_accdet_evsw.py" ]; then
+    echo "--- 给 ACCDET 补 EV_SW 上报（修耳机插入无反应）---"
+    "$PY" "$ROOT/scripts/patch_accdet_evsw.py" . || die "ACCDET EV_SW 补丁失败"
+else
+    warn "scripts/patch_accdet_evsw.py 不存在 —— 耳机插拔仍不会切音频"
+fi
+
 # ★ 霍尔皮套传感器（合盖休眠 / 开盖唤醒）
 #   原厂 3.18.35 在 kpd 里用 EINT 监听霍尔（字符串 hall_eint_register /
 #   "mediatek,hall-eint" / HALL report wakeup 都在原厂内核里）；
@@ -1103,6 +1117,20 @@ if [ -f "drivers/misc/mediatek/alsps/cm36686-new/cm36686.c" ]; then
         echo "  [verify] ALS 能力位已改为 EV_ABS ✓"
     else
         die "ALS 能力位补丁未生效（alsps.c 仍是 EV_REL）"
+    fi
+fi
+
+# 验证 ACCDET EV_SW 补丁（耳机插拔切音频）
+if [ -f "drivers/misc/mediatek/accdet/mt8173/accdet.c" ]; then
+    if grep -q "static void accdet_switch_and_report" drivers/misc/mediatek/accdet/mt8173/accdet.c; then
+        echo "  [verify] ACCDET EV_SW 上报函数已写入 ✓"
+    else
+        die "ACCDET EV_SW 补丁未生效（accdet.c 无 accdet_switch_and_report）"
+    fi
+    if grep -q "SW_HEADPHONE_INSERT, kpd_accdet_dev->swbit" drivers/misc/mediatek/accdet/mt8173/accdet.c; then
+        echo "  [verify] ACCDET EV_SW 能力位已声明 ✓"
+    else
+        die "ACCDET EV_SW 能力位补丁未生效"
     fi
 fi
 
