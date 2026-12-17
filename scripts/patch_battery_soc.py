@@ -87,21 +87,17 @@ static s32 s3pro_coulomb_soc(s32 car)
 	s32 soc;
 	s32 qmax = gFG_BATT_CAPACITY;
 
+	/* S3PRO-DOD-PATH: 对齐原厂 stock35 —— 容量由 DOD 反推,不用自定义库仑基准。
+	 * 原厂 algo_run: gFG_capacity_by_c = max(1, 100 - fgauge_update_dod())。
+	 * 自定义 (car-car_base)/qmax 算法在满电 HW_RESET 后 car_base 不重锚,
+	 * 导致 100-2800*100/7200=61 (实测61%),故改走原厂 DOD 路径。 */
+	(void)car;  /* 保留参数签名: patch_dod_debug 日志锚点依赖它 */
+	soc = fgauge_read_capacity(1);  /* = max(1, 100 - fgauge_update_dod()),同步 gFG_DOD1 */
+
 	if (qmax <= 0)
-		qmax = 7200;	/* S3 Pro 官方容量 */
-
-	if (s3_soc_base < 0) {
-		/* 兜底也用 dod_init 仲裁后的 gFG_capacity，不重新查表：
-		 * 充电时 HW_OCV 虚高会让裸查表高估约 20 个点。 */
-		s3_soc_base = gFG_capacity;
-		s3_car_base = car;
-	}
-
-	soc = s3_soc_base + (car - s3_car_base) * 100 / qmax;
-	if (soc > 100)
-		soc = 100;
-	if (soc < 0)
-		soc = 0;
+		qmax = 7200;	/* 仅日志用 */
+	s3_soc_base = soc;
+	s3_car_base = car;
 
 	bm_print(BM_LOG_CRTI,
 		 "[S3PRO] car=%d base=%d soc0=%d -> soc=%d qmax=%d\n",
