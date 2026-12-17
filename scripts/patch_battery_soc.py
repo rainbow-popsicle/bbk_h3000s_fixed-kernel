@@ -92,10 +92,18 @@ static s32 s3pro_coulomb_soc(s32 car)
 	 * 自定义 (car-car_base)/qmax 算法在满电 HW_RESET 后 car_base 不重锚,
 	 * 导致 100-2800*100/7200=61 (实测61%),故改走原厂 DOD 路径。 */
 	(void)car;  /* 保留参数签名: patch_dod_debug 日志锚点依赖它 */
-	/* 内联原厂 algo_run 的 DOD→容量路径(不调 fgauge_read_capacity,避免隐式声明):
-	 * soc = max(1, 100 - fgauge_update_dod()), gFG_DOD1 = DOD */
+	/* 内联原厂 fgauge_update_dod 公式(纯全局变量,零函数调用,避免隐式声明):
+	 *   dod = DOD0 - columb*100/Qmax_aging, clamp[0,100]
+	 *   soc = max(1, 100 - dod)
+	 * 满电时 reset 已置 DOD0=0/columb=0 → dod=0 → soc=100。 */
 	{
-		s32 dod = fgauge_update_dod();
+		s32 qmax_aging = gFG_BATT_CAPACITY_aging;
+		s32 dod;
+		if (qmax_aging <= 0)
+			qmax_aging = 7200;
+		dod = gFG_DOD0 - (gFG_columb * 100) / qmax_aging;
+		if (dod > 100) dod = 100;
+		if (dod < 0)   dod = 0;
 		gFG_DOD1 = dod;
 		soc = (100 - dod) > 1 ? (100 - dod) : 1;
 	}
