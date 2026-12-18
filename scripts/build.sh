@@ -86,7 +86,7 @@ for s in \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_no_stop_loop.py patch_ulps_wakeup.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_s3pro_lab.py patch_no_stop_loop.py patch_ulps_wakeup.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
@@ -575,6 +575,18 @@ if [ "${VIDEO_KICK:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_video_kick.py" ]; t
     "$PY" "$ROOT/scripts/patch_video_kick.py" . || die "video_kick 诊断补丁失败"
 else
     echo "跳过 video_kick 诊断（VIDEO_KICK=${VIDEO_KICK:-1}）"
+fi
+
+# ---- ★S3PRO_LAB 运行时实验开关 + resume 采样点（默认开，不改变正常行为）----
+# 刷机实验决策报告（2026-12-18）：把 4 个关键修复变量做成 debugfs 开关
+# /sys/kernel/debug/s3pro_lab/{s3pro_vmcmd_clr,s3pro_lcm_early,s3pro_mipitx_fix,s3pro_start_fix}
+# 默认全=1（当前实测值），一次刷机即可跑 A/B 矩阵，无需反复重编译。
+# 必须在 disp_debug/dsi_start_fix/config_mipitx_fix/resume_rdma_fb/video_kick 之后运行。
+if [ "${S3PRO_LAB:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_s3pro_lab.py" ]; then
+    echo "--- S3PRO_LAB 运行时实验开关 + resume 采样点（默认开）---"
+    "$PY" "$ROOT/scripts/patch_s3pro_lab.py" . || die "S3PRO_LAB 实验框架补丁失败"
+else
+    echo "跳过 S3PRO_LAB（S3PRO_LAB=${S3PRO_LAB:-1}）"
 fi
 
 # ---- suspend 不停 CMDQ trigger loop（★依据已被证伪，默认关闭）----
@@ -1273,6 +1285,7 @@ CHECK_MARKS=""
 [ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
 [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
 [ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
+[ "${S3PRO_LAB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_LAB_DSI"
 [ "${NO_STOP_LOOP:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
 [ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
