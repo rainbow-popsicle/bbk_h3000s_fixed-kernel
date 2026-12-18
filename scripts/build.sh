@@ -86,7 +86,7 @@ for s in \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
-    patch_skip_teardown.py patch_boe_table23.py patch_vgp_regulator.py patch_boe_lcm.py patch_disp_debug.py patch_dsi_start_fix.py patch_config_mipitx_fix.py patch_resume_rdma_fb.py patch_video_kick.py patch_s3pro_lab.py patch_no_stop_loop.py patch_ulps_wakeup.py patch_kpd_hall.py \
+    patch_skip_teardown.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_accdet_evsw.py \
@@ -499,122 +499,17 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
         echo "--- BOE 初始化表换成原厂 23 项（默认开）---"
         "$PY" "$ROOT/scripts/patch_boe_table23.py" "$ROOT" || die "BOE 23项表补丁失败"
     fi
-    # 1.8V VGP regulator —— 已证伪，默认关闭（2026-12-18）
-    # 正确实现（of_find_device_by_node 拿 dev + set_voltage 1.8V 成功），
-    # 但 skip=0 实测 suspend 关/resume 开 1.8V 后唤醒仍 trig=0，对黑屏无效。
-    # 原厂对照也确认电源链路逐字一致，不是差异点。保留脚本仅供回退。
-    if [ "${VGP_REGULATOR:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_vgp_regulator.py" ]; then
-        echo "--- BOE 1.8V VGP regulator（已证伪，A/B 备用）---"
-        "$PY" "$ROOT/scripts/patch_vgp_regulator.py" "$ROOT" || die "VGP regulator 补丁失败"
-    fi
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
     echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
-fi
-
-# ---- 显示诊断 + suspend 顺序修复（DISP_DIAG，默认开）----
-# 恢复前人验证过的 patch_disp_debug.py：
-#   * 修复：把面板 sleep-in(0x28/0x10) 提前到关闭 DSI/CMDQ 之前发出，
-#     避免命令无数据通路被丢弃、面板清醒态被硬断电导致内部状态机紊乱。
-#   * 诊断：config/start/stop/trigger 四阶段自动打印 MUTEX0/RDMA0/DSI 寄存器
-#     (S3PRO_PATH/S3PRO_REG)，并提供 /sys/kernel/debug/s3pro_dsi_dump 手动快照、
-#     s3pro_cmd_mode_init 运行时开关（默认0=不切CMD模式，无CPU裸写风险）。
-# 不想要就设 DISP_DIAG=0。
-if [ "${DISP_DIAG:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_disp_debug.py" ]; then
-    echo "--- 显示诊断 + suspend 顺序修复（默认开）---"
-    "$PY" "$ROOT/scripts/patch_disp_debug.py" . || die "显示诊断补丁失败"
-else
-    echo "跳过显示诊断（DISP_DIAG=${DISP_DIAG:-1}）"
-fi
-
-# ---- ★根治：ddp_dsi_start 补 DSI_Start（DSI_START_FIX，默认开）----
-# 运行时实锤（诊断内核实测）：唤醒后 com/mode/phylc/timing 全恢复到健康值，
-# 唯独 dsi_start=0 / mutex0_en=0 → DSI 从未起送 → 事件53不来 → CMDQ死锁。
-# ddp_dsi_start 原本只清 START 不置1；这里在 start 末尾显式拉起，
-# 打破"START=0 ↔ 等事件53"死锁闭环。不想要设 DSI_START_FIX=0。
-if [ "${DSI_START_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_dsi_start_fix.py" ]; then
-    echo "--- DSI_Start 根治补丁（默认开）---"
-    "$PY" "$ROOT/scripts/patch_dsi_start_fix.py" . || die "DSI_Start 根治补丁失败"
-else
-    echo "跳过 DSI_Start 根治（DSI_START_FIX=${DSI_START_FIX:-1}）"
 fi
 
 # 已证伪并删除 patch_resume_no_wait_token.py（2026-12-14）：基于错误基址 0x4a2e54
 # 得出"LOS 无 wait token"的错误结论。用户正确基址 0x422e54 反汇编证实原厂在
 # 0x4233fc 明确调用 _cmdq_insert_wait_frame_done_token()，删它是错误改动。
 
-# ---- MIPITX-on 分支恢复 DSI video mode（根治黑屏的最后一环）----
-# 运行时寄存器实锤：黑屏态 COM_CTRL=0x2(DSI_EN=0) MODE_CTRL=0(CMD)，
-# 健康态 COM_CTRL=0x12 MODE_CTRL=3(video)。根因：ddp_dsi_config 在 MIPITX
-# 已 enabled 时 goto done，跳过 DSI_SetMode(video)/clk_HS，stop 后的
-# CMD mode + DSI_EN=0 状态被保留 → DSI 无法送帧 → 黑屏。此补丁在 goto done
-# 前显式恢复 video mode + DSI_EN + HS（幂等）。
-if [ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_config_mipitx_fix.py" ]; then
-    echo "--- MIPITX-on 分支恢复 DSI video mode（默认开）---"
-    "$PY" "$ROOT/scripts/patch_config_mipitx_fix.py" . || die "MIPITX 恢复补丁失败"
-else
-    echo "跳过 MIPITX 恢复（CONFIG_MIPITX_FIX=${CONFIG_MIPITX_FIX:-1}）"
-fi
-
-# ---- resume 时用当前 framebuffer MVA 重配 RDMA（根治黑屏的渲染管线一环）----
-# 运行时实锤: 健康态 rdma0_memcon=0x110(MEMORY)/start=0x18400000,
-# 黑屏态 memcon=0(DIRECT_LINK)/start=0。resume 用 last_config 但从不设
-# rdma_config.address 与 rdma_dirty -> RDMA 无 framebuffer -> 黑屏。
-if [ "${RESUME_RDMA_FB:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_resume_rdma_fb.py" ]; then
-    echo "--- resume 重配 RDMA framebuffer（默认开）---"
-    "$PY" "$ROOT/scripts/patch_resume_rdma_fb.py" . || die "resume RDMA framebuffer 补丁失败"
-else
-    echo "跳过 resume RDMA framebuffer（RESUME_RDMA_FB=${RESUME_RDMA_FB:-1}）"
-fi
-
 # 已证伪并删除 patch_vdo_eof_event.py（2026-12-14）：LOS14.1 反汇编证实原厂
 # resume 里没有 cmdqCoreSetEvent 软件点火（0 处），这是多余动作。
-
-# ---- video_kick 诊断节点(黑屏态手动 force trigger, 定位首帧问题)----
-if [ "${VIDEO_KICK:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_video_kick.py" ]; then
-    echo "--- video_kick 诊断节点（默认开）---"
-    "$PY" "$ROOT/scripts/patch_video_kick.py" . || die "video_kick 诊断补丁失败"
-else
-    echo "跳过 video_kick 诊断（VIDEO_KICK=${VIDEO_KICK:-1}）"
-fi
-
-# ---- ★S3PRO_LAB 运行时实验开关 + resume 采样点（默认开，不改变正常行为）----
-# 刷机实验决策报告（2026-12-18）：把 4 个关键修复变量做成 debugfs 开关
-# /sys/kernel/debug/s3pro_lab/{s3pro_vmcmd_clr,s3pro_lcm_early,s3pro_mipitx_fix,s3pro_start_fix}
-# 默认全=1（当前实测值），一次刷机即可跑 A/B 矩阵，无需反复重编译。
-# 必须在 disp_debug/dsi_start_fix/config_mipitx_fix/resume_rdma_fb/video_kick 之后运行。
-if [ "${S3PRO_LAB:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_s3pro_lab.py" ]; then
-    echo "--- S3PRO_LAB 运行时实验开关 + resume 采样点（默认开）---"
-    "$PY" "$ROOT/scripts/patch_s3pro_lab.py" . || die "S3PRO_LAB 实验框架补丁失败"
-else
-    echo "跳过 S3PRO_LAB（S3PRO_LAB=${S3PRO_LAB:-1}）"
-fi
-
-# ---- suspend 不停 CMDQ trigger loop（★依据已被证伪，默认关闭）----
-# 2026-12-18 严肃核实（最终整合报告 §4）：原厂 LOS14.1 的
-# primary_display_suspend @0x4a9830 在 0x4a99d0【明确调用了】
-# _cmdq_stop_trigger_loop（证据：display_extra_disasm.txt:225）。
-# 本补丁"原厂不停 loop"的断言与二进制不符，注释掉 stop loop 是【偏离原厂】。
-# 默认改为 0（关闭，回归原厂 stop-loop 行为）；保留脚本仅供 A/B 对照：
-# 若打开后能绕开我方 stop-loop 后的死锁，那是另一个待查 bug，不是"对齐原厂"。
-# 注意：SKIP_TEARDOWN=1（默认）时 suspend 第一行就 return，本补丁是死代码。
-if [ "${NO_STOP_LOOP:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_no_stop_loop.py" ]; then
-    echo "--- suspend 不停 trigger loop（A/B 对照，依据已证伪，默认关）---"
-    "$PY" "$ROOT/scripts/patch_no_stop_loop.py" . || die "no_stop_loop 补丁失败"
-else
-    echo "跳过 no_stop_loop（NO_STOP_LOOP=${NO_STOP_LOOP:-0}，对齐原厂 stop-loop）"
-fi
-
-# ---- ★ULPS_WAKEUP A/B 验证开关（默认关，报告 §3.3-3 要求）----
-# 把 DSI_SleepOut 的 ULPS_WAKEUP 0x22E09 -> 0x23000（健康态实测值）。
-# 严肃前提（2026-12-18 核实）：原厂也写 0x22e09、我方写入路径本已对齐原厂，
-# 所以这【不是修复】、只是 A/B 实验。默认 0，只有显式打开才生效。
-if [ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_ulps_wakeup.py" ]; then
-    echo "--- ULPS_WAKEUP A/B 实验：0x22E09 -> 0x23000（默认关）---"
-    "$PY" "$ROOT/scripts/patch_ulps_wakeup.py" . || die "ULPS_WAKEUP A/B 补丁失败"
-else
-    echo "跳过 ULPS_WAKEUP（ULPS_WAKEUP_FIX=${ULPS_WAKEUP_FIX:-0}，保持原厂值）"
-fi
 
 # 已证伪并删除 patch_resume_order.py（2026-12-14）：LOS14.1 反汇编证实原厂
 # resume 顺序是 config→lcm_resume→start（0x423204→0x42326c→0x423334），基线本来就是对的。
@@ -1308,14 +1203,7 @@ CHECK_MARKS=""
 # 显示相关：兜底补丁 + 逆向 BOE 屏驱
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
-[ "${DISP_DIAG:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_PATH"
-[ "${CONFIG_MIPITX_FIX:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_CONFIG_MIPITX_FIX"
-[ "${RESUME_RDMA_FB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_RESUME_RDMA_FB"
-[ "${S3PRO_LAB:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_LAB_DSI"
-[ "${NO_STOP_LOOP:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
-[ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
-[ "${VGP_REGULATOR:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP_REGULATOR"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
