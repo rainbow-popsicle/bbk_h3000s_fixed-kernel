@@ -43,7 +43,7 @@ static struct dentry *s3pro_lab_dent;
 
 static void s3pro_lab_init_once(void)
 {
-\tif (s3pro_lab_dent == NULL) {
+\tif (IS_ERR_OR_NULL(s3pro_lab_dent)) {
 \t\tpr_alert("[S3PRO_LAB_DSI] runtime A/B switches ready\\n");
 \t\ts3pro_lab_dent = debugfs_create_dir("s3pro_lab", NULL);
 \t\tdebugfs_create_u32("s3pro_vmcmd_clr", 0644, s3pro_lab_dent, &s3pro_vmcmd_clr);
@@ -110,9 +110,25 @@ PD_S3_CTX_OLD = ('\tDISPMSG("S3PRO_DBG resume: lcm_resume returned\\n");\n')
 PD_S3_CTX_NEW = ('\tDISPMSG("S3PRO_DBG resume: lcm_resume returned\\n");\n'
                  '\ts3pro_dsi_regs("r3_post_lcmresume");  /* S3PRO_LAB 采样3: lcm_resume 后 */\n')
 
-PD_S4_CTX_OLD = ('\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);\n')
-PD_S4_CTX_NEW = ('\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);\n'
-                 '\t\ts3pro_dsi_regs("r4_post_trigger");  /* S3PRO_LAB 采样4: trigger 后 */\n')
+# 采样4 锚点必须用 resume 内独有上下文。
+# 2026-12-18 修复：旧锚点只有两 tab 的 dpmgr_path_trigger，
+# 第一处匹配落在 video_kick 的 s3pro_vk_dump_state()（它注释"照抄 resume"也用两 tab），
+# 导致采样4 插进 debugfs 函数而非 resume。改为带 video_mode 分支的唯一上下文。
+PD_S4_CTX_OLD = (
+    '\tif (primary_display_is_video_mode()) {\n'
+    '\t\tMMProfileLogEx(ddp_mmp_get_events()->primary_resume, MMProfileFlagPulse, 1, 7);\n'
+    '\t\t/* for video mode, we need to force trigger here */\n'
+    '\t\t/* for cmd mode, just set DPREC_EVENT_CMDQ_SET_EVENT_ALLOW when trigger loop start */\n'
+    '\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);\n'
+)
+PD_S4_CTX_NEW = (
+    '\tif (primary_display_is_video_mode()) {\n'
+    '\t\tMMProfileLogEx(ddp_mmp_get_events()->primary_resume, MMProfileFlagPulse, 1, 7);\n'
+    '\t\t/* for video mode, we need to force trigger here */\n'
+    '\t\t/* for cmd mode, just set DPREC_EVENT_CMDQ_SET_EVENT_ALLOW when trigger loop start */\n'
+    '\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);\n'
+    '\t\ts3pro_dsi_regs("r4_post_trigger");  /* S3PRO_LAB 采样4: trigger 后 */\n'
+)
 
 
 def brace_balance(s):
@@ -191,6 +207,20 @@ def main():
 
     c = open(ds, encoding="utf-8", errors="surrogateescape").read()
     p = open(pd, encoding="utf-8", errors="surrogateescape").read()
+
+    # 2026-12-18: 采样点必须在 primary_display_resume 函数体内。
+    # 旧自检只查字符串存在，抓不到采样4 插进 s3pro_vk_dump_state 的 bug。
+    import re as _re
+    resume_pos = p.find("int primary_display_resume(void)")
+    resume_end = len(p)
+    if resume_pos >= 0:
+        m = _re.search(r"^\}", p[resume_pos:], _re.M)   # 函数结束的顶格 }
+        if m:
+            resume_end = resume_pos + m.start()
+    def in_resume(tag):
+        pos = p.find('s3pro_dsi_regs("%s")' % tag)
+        return resume_pos >= 0 and pos > resume_pos and pos < resume_end
+
     checks = {
         "标签在两文件": MARK + "_DSI" in c and MARK + "_PD" in p,
         "标记能进镜像(pr_alert)": 'pr_alert("[%s_DSI]' % MARK in c,
@@ -203,10 +233,10 @@ def main():
         "mipitx包if": "if (s3pro_mipitx_fix) {" in c,
         "start包if": "if (s3pro_start_fix)" in c,
         "early非static": "u32 s3pro_lcm_suspend_early = 0;" in p,
-        "采样1": 's3pro_dsi_regs("r1_poweron")' in p,
-        "采样2": 's3pro_dsi_regs("r2_pre_lcmresume")' in p,
-        "采样3": 's3pro_dsi_regs("r3_post_lcmresume")' in p,
-        "采样4": 's3pro_dsi_regs("r4_post_trigger")' in p,
+        "采样1在resume内": in_resume("r1_poweron"),
+        "采样2在resume内": in_resume("r2_pre_lcmresume"),
+        "采样3在resume内": in_resume("r3_post_lcmresume"),
+        "采样4在resume内": in_resume("r4_post_trigger"),
         "ddp_dsi.c花括号": brace_balance(c) == 0,
         "primary_display.c花括号": brace_balance(p) == 0,
     }
