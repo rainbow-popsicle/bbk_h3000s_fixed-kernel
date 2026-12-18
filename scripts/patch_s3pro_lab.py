@@ -44,6 +44,7 @@ static struct dentry *s3pro_lab_dent;
 static void s3pro_lab_init_once(void)
 {
 \tif (s3pro_lab_dent == NULL) {
+\t\tpr_alert("[S3PRO_LAB_DSI] runtime A/B switches ready\\n");
 \t\ts3pro_lab_dent = debugfs_create_dir("s3pro_lab", NULL);
 \t\tdebugfs_create_u32("s3pro_vmcmd_clr", 0644, s3pro_lab_dent, &s3pro_vmcmd_clr);
 \t\tdebugfs_create_u32("s3pro_mipitx_fix", 0644, s3pro_lab_dent, &s3pro_mipitx_fix);
@@ -192,6 +193,7 @@ def main():
     p = open(pd, encoding="utf-8", errors="surrogateescape").read()
     checks = {
         "标签在两文件": MARK + "_DSI" in c and MARK + "_PD" in p,
+        "标记能进镜像(pr_alert)": 'pr_alert("[%s_DSI]' % MARK in c,
         "debugfs.h": "#include <linux/debugfs.h>" in c,
         "s3pro_lab目录": 'debugfs_create_dir("s3pro_lab"' in c,
         "init_once有调用": c.count("s3pro_lab_init_once();") >= 1,
