@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""显示修复 v6：把面板 sleep 命令提前到关闭 DSI 之前 + 诊断 + 运行时开关。
+"""显示修复 v6：诊断 + 运行时开关 + VM_CMD_CON 残留清理（early_suspend 默认关）。
+
+2026-12-18 更新：lcm_suspend_early 默认值 1→0（原厂在 path_stop 之后发 sleep，
+提前发有 CMDQ 竞态风险，见最终整合审查报告 §3 S2/§7.2-2）。VM_CMD_CON 清零保留。
 
 === 实机证据链（这台设备实测） ===
  1. 开机画面正常：面板由 bootloader(LK) 初始化并点亮，内核开机路径不调用
@@ -28,14 +31,15 @@
     之后再上电 + 推表也起不来。
 
 === 本补丁做的事 ===
- 把 disp_lcm_suspend() 提前到 _cmdq_stop_trigger_loop() 之前执行，
- 让面板先干净地进入 sleep，再停 DSI、再断电。
- 原位置改为条件跳过（可用 debugfs 关掉以回归旧行为）。
+ disp_lcm_suspend() 的"提前执行"逻辑保留在代码里，但默认 s3pro_lcm_suspend_early=0，
+ 即回归原厂顺序（path_stop 之后再发 sleep），避免与仍在跑的 CMDQ 竞态。
+ 需要实验时可改本脚本默认值重新打开。
 
 节点（普通 u32）：
   保留：s3pro_read_id / s3pro_dsi_dump / s3pro_cmd_mode_init
   已移除（实验结束，值固定为实测状态，逻辑不动）：
-    s3pro_skip_stop=0 / s3pro_reinit_on_resume=0 / s3pro_lcm_suspend_early=1
+    s3pro_skip_stop=0 / s3pro_reinit_on_resume=0 / s3pro_lcm_suspend_early=0
+    （2026-12-18：early_suspend 因竞态风险改为 0，回归原厂 path_stop 后发 sleep）
     （表选择 s3pro_lcm_variant=0 在 patch_lcm_stock.py，节点也已移除）
 
 用法：
@@ -224,10 +228,10 @@ NODES_FUNC = '''/* S3PRO_DBG: 诊断节点（普通 u32）
  * 保留变量是为了不改任何已验证的逻辑；如需恢复开关改本脚本即可。
  *   skip_stop=0           完整拆卸（复现/修复黑屏的真实场景）
  *   reinit_on_resume=0    不在 start 后重推表（实验证明无效）
- *   lcm_suspend_early=1   sleep 命令提前到关闭 DSI 之前 */
+ *   lcm_suspend_early=0   回归原厂：sleep 命令留在 path_stop 之后（避免竞态） */
 static u32 s3pro_skip_stop;
 static u32 s3pro_reinit_on_resume;
-static u32 s3pro_lcm_suspend_early = 1;
+static u32 s3pro_lcm_suspend_early = 0;
 static struct dentry *s3pro_readid_dent;
 static struct dentry *s3pro_dsidump_dent;
 static struct dentry *s3pro_cmdmode_dent;
