@@ -498,9 +498,12 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
         echo "--- BOE 初始化表换成原厂 23 项（默认开）---"
         "$PY" "$ROOT/scripts/patch_boe_table23.py" "$ROOT" || die "BOE 23项表补丁失败"
     fi
-    # ★ 1.8V VGP regulator：原厂靠 suspend 关/resume 开 1.8V 复位面板状态机
-    if [ "${VGP_REGULATOR:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_vgp_regulator.py" ]; then
-        echo "--- BOE 1.8V VGP regulator 电源控制（默认开，失败降级GPIO）---"
+    # 1.8V VGP regulator —— 已证伪，默认关闭（2026-12-18）
+    # 正确实现（of_find_device_by_node 拿 dev + set_voltage 1.8V 成功），
+    # 但 skip=0 实测 suspend 关/resume 开 1.8V 后唤醒仍 trig=0，对黑屏无效。
+    # 原厂对照也确认电源链路逐字一致，不是差异点。保留脚本仅供回退。
+    if [ "${VGP_REGULATOR:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_vgp_regulator.py" ]; then
+        echo "--- BOE 1.8V VGP regulator（已证伪，A/B 备用）---"
         "$PY" "$ROOT/scripts/patch_vgp_regulator.py" "$ROOT" || die "VGP regulator 补丁失败"
     fi
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
@@ -1273,7 +1276,7 @@ CHECK_MARKS=""
 [ "${NO_STOP_LOOP:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_NO_STOP_LOOP"
 [ "${ULPS_WAKEUP_FIX:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_ULPS_FIX"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
-[ "${VGP_REGULATOR:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP_REGULATOR"
+[ "${VGP_REGULATOR:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_VGP_REGULATOR"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
