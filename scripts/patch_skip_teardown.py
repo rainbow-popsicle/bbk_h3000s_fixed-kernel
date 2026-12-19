@@ -7,19 +7,18 @@
 而 skip teardown（不拆管线）时面板从不断电、一直正常。
 在拿到匹配的完整内核源码之前，这是唯一能正常显示的方案。
 
-=== 本补丁做三件事 ===
-1. suspend 走正常前段直到 _cmdq_stop_trigger_loop()，只停 CMDQ trigger loop，
-   然后 return/goto done：
-   - 不调用 dpmgr_path_stop() / disp_lcm_suspend() / dpmgr_path_power_off()
-   - DSI、面板、供电保持原状，pgc->state 仍是 DISP_ALIVE
-   - 冻结 display_idle_detect（gSkipIdleDetect=1），避免熄屏后 idle 线程再操作显示
-   - 关闭 ESD check 线程唤醒
-   ★ 这一步是为了避免 system suspend 时 CMDQ 驱动看到活动任务
-     Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP），把它 kill 掉后 resume 无法恢复。
-2. resume 时若之前停过 trigger loop，则按正常 resume 顺序先
-   dpmgr_path_trigger() + _cmdq_insert_wait_frame_done_token() 触发首帧，
-   再重新 _cmdq_start_trigger_loop()，并恢复 idle detect / ESD check。
-3. 开机默认 = 1（兜底生效），保留 debugfs 节点可临时改 0 做实验。
+=== 本补丁做四件事 ===
+1. primary_display_suspend 开头直接 return：
+   不拆管线、不推 sleep 表、不动 DSI/面板/供电。
+   ★ trigger loop 必须一直活着。2026-12-19 实测：先停 loop 再在 resume 重启
+     并触发首帧，仍然等不到 MUTEX0_STREAM_EOF，wake 后 CMDQ SW timeout。
+2. skip 生效时冻结 display_idle_detect（gSkipIdleDetect=1）、关闭 ESD 唤醒。
+3. 给 CMDQ v2 的 cmdq_suspend() 加分支：skip 生效时直接 return 0，
+   不执行 cmdqCoreSuspend()。否则 kernel suspend 会看到 Scenario 11
+   (CMDQ_SCENARIO_TRIGGER_LOOP) 并把 trigger loop kill 掉；这已在实机抓包中
+   确认会导致 wake 后一直等 MUTEX0_STREAM_EOF。
+4. resume 的 state==DISP_ALIVE 快速返回路径恢复 idle detect / ESD；
+   trigger loop 没被停过，不需要重启。
 
 === 与已删除补丁的关系 ===
 替代 patch_disp_debug.py（那个大杂烩含 20+ 诊断探针 + skip 逻辑）。
@@ -34,14 +33,12 @@ import sys
 
 MARK = "S3PRO_SKIP_TEARDOWN"
 
-# 1) 变量定义
+# 1) 变量定义（非 static：cmdq_driver.c 的 cmdq_suspend() 也要读取）
 DECL = ('''/* S3PRO_SKIP_TEARDOWN: 熄屏不拆管线兜底。
- * 1 = skip teardown：停 CMDQ trigger loop，但保留 DSI/面板/供电 —— 默认
+ * 1 = skip teardown（只关背光；CMDQ trigger loop / DSI / 面板保持）—— 默认
  * 0 = 完整拆卸（黑屏场景，仅供拿源码后调试用）
  */
-static u32 s3pro_skip_teardown = 1;
-/* 1 = skip suspend 已停掉 CMDQ trigger loop，等待 resume 重新启动 */
-static u32 s3pro_skip_loop_stopped;
+u32 s3pro_skip_teardown = 1;
 
 ''')
 
@@ -54,35 +51,22 @@ NODE_FUNC = '''static void s3pro_skip_dbg_init(void)
 	if (IS_ERR_OR_NULL(d))
 		return;
 	debugfs_create_u32("teardown", 0644, d, &s3pro_skip_teardown);
-	debugfs_create_u32("loop_stopped", 0444, d, &s3pro_skip_loop_stopped);
 	pr_alert("[S3PRO_SKIP_TEARDOWN] ready: /sys/kernel/debug/s3pro_skip/teardown (default=1)\\n");
 }
 
 '''
 
-# 3) repeated suspend guard：已经停过 trigger loop 就不重复走拆管线前段
-SUSPEND_GUARD_ANCHOR = "\tMMProfileLogEx(ddp_mmp_get_events()->primary_suspend, MMProfileFlagStart, 0, 0);"
-SUSPEND_GUARD_NEW = '''\tif (s3pro_skip_teardown && s3pro_skip_loop_stopped) {
-\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: trigger loop already stopped\\n");
-\t\treturn DISP_STATUS_OK;
-\t}
-''' + SUSPEND_GUARD_ANCHOR
-
-# 4) suspend：停在 _cmdq_stop_trigger_loop() 之后，保留管线
-SUSPEND_STOP_ANCHOR = '''\tDISPCHECK("[POWER]display cmdq trigger loop stop[begin]\\n");
-\t_cmdq_stop_trigger_loop();
-\tDISPCHECK("[POWER]display cmdq trigger loop stop[end]\\n");
-'''
-SUSPEND_STOP_NEW = SUSPEND_STOP_ANCHOR + '''\tif (s3pro_skip_teardown) {
+# 3) suspend 开头直接返回，保持 trigger loop 一直运行
+SUSPEND_ANCHOR = "\tMMProfileLogEx(ddp_mmp_get_events()->primary_suspend, MMProfileFlagStart, 0, 0);"
+SUSPEND_NEW = '''\tif (s3pro_skip_teardown) {
 \t\tgSkipIdleDetect = 1;
 \t\tprimary_display_esd_check_enable(0);
-\t\ts3pro_skip_loop_stopped = 1;
-\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: trigger loop stopped, keep DSI/panel powered\\n");
-\t\tgoto done;
+\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: skip teardown, keep trigger loop/DSI/panel powered\\n");
+\t\treturn DISP_STATUS_OK;
 \t}
-'''
+''' + SUSPEND_ANCHOR
 
-# 5) resume：state==DISP_ALIVE 的快速返回路径里恢复 trigger loop
+# 4) resume 的 state==DISP_ALIVE 快速返回路径：恢复 idle / ESD
 RESUME_ANCHOR = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
@@ -92,21 +76,30 @@ RESUME_ANCHOR = '''\t_primary_path_lock(__func__);
 RESUME_NEW = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
-\t\tif (s3pro_skip_loop_stopped) {
-\t\t\t/* 对齐正常 resume：先触发第一帧，否则新起的 trigger loop 会一直等
-\t\t\t * MUTEX0_STREAM_EOF，导致 wake 后 CMDQ SW timeout。 */
-\t\t\tif (primary_display_is_video_mode()) {
-\t\t\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);
-\t\t\t\t_cmdq_insert_wait_frame_done_token();
-\t\t\t}
-\t\t\t_cmdq_start_trigger_loop();
-\t\t\ts3pro_skip_loop_stopped = 0;
+\t\tif (s3pro_skip_teardown) {
 \t\t\tprimary_display_esd_check_enable(1);
 \t\t\tgSkipIdleDetect = 0;
-\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] resume: trigger loop restarted\\n");
 \t\t}
 \t\tgoto done;
 \t}
+'''
+
+# 5) CMDQ v2 driver suspend：skip teardown 时不要杀 display trigger loop
+CMDQ_ANCHOR = '''static int cmdq_suspend(struct device *pDevice)
+{
+\treturn cmdqCoreSuspend();
+}
+'''
+CMDQ_NEW = '''extern u32 s3pro_skip_teardown;
+
+static int cmdq_suspend(struct device *pDevice)
+{
+\tif (s3pro_skip_teardown) {
+\t\tpr_info("[S3PRO_SKIP_TEARDOWN] cmdq_suspend skipped (keep trigger loop alive)\\n");
+\t\treturn 0;
+\t}
+\treturn cmdqCoreSuspend();
+}
 '''
 
 
@@ -118,18 +111,26 @@ def main():
 
     pd = os.path.join(tree, "drivers", "misc", "mediatek", "video", "mt8173",
                       "videox", "primary_display.c")
+    cd = os.path.join(tree, "drivers", "misc", "mediatek", "cmdq", "v2", "cmdq_driver.c")
     if not os.path.exists(pd):
         raise SystemExit("找不到 %s" % pd)
+    if not os.path.exists(cd):
+        raise SystemExit("找不到 %s" % cd)
 
     t = open(pd, encoding="utf-8", errors="surrogateescape").read()
-    if MARK in t:
-        print("  已打过 %s，跳过" % MARK)
-        return 0
+    c = open(cd, encoding="utf-8", errors="surrogateescape").read()
+    if MARK in t or MARK in c:
+        if ("skip teardown, keep trigger loop/DSI/panel powered" in t
+                and "cmdq_suspend skipped (keep trigger loop alive)" in c):
+            print("  已打过新版 %s，跳过" % MARK)
+            return 0
+        print("!! 内核树里已有旧版/不完整的 S3PRO_SKIP_TEARDOWN，缺少 CMDQ suspend 修复；请用干净内核树")
+        return 1
 
     must = {
-        "suspend 入口锚点": t.count(SUSPEND_GUARD_ANCHOR),
-        "suspend stop-loop 锚点": t.count(SUSPEND_STOP_ANCHOR),
+        "suspend 锚点": t.count(SUSPEND_ANCHOR),
         "resume skip 锚点": t.count(RESUME_ANCHOR),
+        "cmdq_suspend 锚点": c.count(CMDQ_ANCHOR),
         "include disp_drv_log.h": t.count('#include "disp_drv_log.h"'),
         "init 锚点 pregulator": t.count("	pregulator = dev;\n	dprec_init();"),
     }
@@ -139,40 +140,33 @@ def main():
             print("!! 锚点 %s 匹配 %d 次（应为1），中止" % (k, v))
             return 1
 
-    # include debugfs/fs
+    # --- primary_display.c ---
     t = t.replace('#include "disp_drv_log.h"',
                   '#include "disp_drv_log.h"\n#include <linux/debugfs.h>\n#include <linux/fs.h>',
                   1)
-    # 变量 + 节点函数（插在 include fs.h 之后）
     t = t.replace('#include <linux/fs.h>',
                   '#include <linux/fs.h>\n\n' + DECL + NODE_FUNC, 1)
-    # init 里调用节点初始化
     t = t.replace("	pregulator = dev;\n	dprec_init();",
                   "	pregulator = dev;\n	dprec_init();\n	s3pro_skip_dbg_init();", 1)
-    # suspend 重复入口保护
-    t = t.replace(SUSPEND_GUARD_ANCHOR, SUSPEND_GUARD_NEW, 1)
-    # suspend：停 trigger loop 后保留 DSI/面板/供电
-    t = t.replace(SUSPEND_STOP_ANCHOR, SUSPEND_STOP_NEW, 1)
-    # resume：重启 trigger loop
+    t = t.replace(SUSPEND_ANCHOR, SUSPEND_NEW, 1)
     t = t.replace(RESUME_ANCHOR, RESUME_NEW, 1)
 
-    # -Werror=unused-variable 防护：本补丁注入的每个 static 变量都必须被引用
-    # 超过 1 次（1 次 = 只有定义、没人用）。
-    injected_statics = ["s3pro_skip_teardown", "s3pro_skip_loop_stopped"]
-    unused = [v for v in injected_statics if t.count(v) < 2]
+    # --- cmdq/v2/cmdq_driver.c ---
+    c = c.replace(CMDQ_ANCHOR, CMDQ_NEW, 1)
 
     checks = {
         "MARK 在 pr_alert": 'pr_alert("[S3PRO_SKIP_TEARDOWN]' in t,
-        "默认值为 1": "static u32 s3pro_skip_teardown = 1;" in t,
-        "suspend guard": "s3pro_skip_teardown && s3pro_skip_loop_stopped" in t,
-        "suspend 保留管线": "suspend: trigger loop stopped, keep DSI/panel powered" in t,
-        "suspend 停 loop 后 goto done": "s3pro_skip_loop_stopped = 1;" in t,
-        "resume 重启 loop": "resume: trigger loop restarted" in t and "_cmdq_start_trigger_loop();" in t,
+        "默认值为 1": "u32 s3pro_skip_teardown = 1;" in t,
+        "非 static（cmdq 可见）": "static u32 s3pro_skip_teardown" not in t,
+        "suspend 提前返回": "suspend: skip teardown, keep trigger loop/DSI/panel powered" in t,
+        "resume 恢复 idle/ESD": "primary display path is already resume, skip\\n\");\n\t\tif (s3pro_skip_teardown)" in t,
+        "trigger loop 不再被停": "s3pro_skip_loop_stopped" not in t,
+        "cmdq suspend skip 消息": "cmdq_suspend skipped (keep trigger loop alive)" in c,
+        "cmdq suspend skip 分支": "if (s3pro_skip_teardown) {" in c,
         "debugfs 节点": 'debugfs_create_u32("teardown"' in t,
-        "loop_stopped 节点": 'debugfs_create_u32("loop_stopped"' in t,
-        "无未使用 static 变量": not unused,
         "不再注入 s3pro_skip_dent": "s3pro_skip_dent" not in DECL,
-        "花括号平衡": t.count("{") == t.count("}"),
+        "花括号平衡 t": t.count("{") == t.count("}"),
+        "花括号平衡 c": c.count("{") == c.count("}"),
     }
     print()
     ok = True
@@ -188,7 +182,8 @@ def main():
         return 0
 
     open(pd, "w", encoding="utf-8", errors="surrogateescape", newline="").write(t)
-    print("\n  %s 完成（默认开机兜底；suspend 停 loop，resume 重启）" % MARK)
+    open(cd, "w", encoding="utf-8", errors="surrogateescape", newline="").write(c)
+    print("\n  %s 完成（常驻 trigger loop + 跳过 CMDQ suspend；默认开机兜底）" % MARK)
     return 0
 
 

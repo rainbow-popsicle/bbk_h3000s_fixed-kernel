@@ -571,10 +571,10 @@ fi
 #   150+ 版试错证明内核 resume 重建 DSI/PHY 会黑屏；在拿到匹配源码前，
 #   这是唯一能正常显示的方案。默认 SKIP_TEARDOWN=1（开机即兜底）。
 #   ★ 2026-12-19：sleep death 抓包定位到 kernel suspend 时 CMDQ 驱动会把
-#   仍活动的 Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP）当活动任务杀掉。
-#   现在 skip 路径会在停 CMDQ trigger loop 后才结束 suspend（保留 DSI/
-#   面板/供电，pgc->state 保持 DISP_ALIVE）；resume 时在 state==DISP_ALIVE
-#   分支先 dpmgr_path_trigger 触发首帧，再重新启动 trigger loop。
+#   仍活动的 Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP）当活动任务杀掉；
+#   停 loop 后 resume 也无法恢复（MUTEX0_STREAM_EOF 仍超时）。现在 skip 生效时
+#   primary_display_suspend 开头直接返回保持 trigger loop 常驻，并在
+#   cmdq/v2/cmdq_driver.c 的 cmdq_suspend() 里跳过 cmdqCoreSuspend()。
 #   SKIP_TEARDOWN=0 仍只用于受控实验。
 if [ "${SKIP_TEARDOWN:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
     echo "--- 显示兜底：suspend 不拆管线（默认开）---"
