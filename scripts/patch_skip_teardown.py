@@ -16,8 +16,9 @@
    - 关闭 ESD check 线程唤醒
    ★ 这一步是为了避免 system suspend 时 CMDQ 驱动看到活动任务
      Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP），把它 kill 掉后 resume 无法恢复。
-2. resume 时若之前停过 trigger loop，则重新 _cmdq_start_trigger_loop()，
-   并恢复 idle detect / ESD check。
+2. resume 时若之前停过 trigger loop，则按正常 resume 顺序先
+   dpmgr_path_trigger() + _cmdq_insert_wait_frame_done_token() 触发首帧，
+   再重新 _cmdq_start_trigger_loop()，并恢复 idle detect / ESD check。
 3. 开机默认 = 1（兜底生效），保留 debugfs 节点可临时改 0 做实验。
 
 === 与已删除补丁的关系 ===
@@ -92,6 +93,12 @@ RESUME_NEW = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
 \t\tif (s3pro_skip_loop_stopped) {
+\t\t\t/* 对齐正常 resume：先触发第一帧，否则新起的 trigger loop 会一直等
+\t\t\t * MUTEX0_STREAM_EOF，导致 wake 后 CMDQ SW timeout。 */
+\t\t\tif (primary_display_is_video_mode()) {
+\t\t\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);
+\t\t\t\t_cmdq_insert_wait_frame_done_token();
+\t\t\t}
 \t\t\t_cmdq_start_trigger_loop();
 \t\t\ts3pro_skip_loop_stopped = 0;
 \t\t\tprimary_display_esd_check_enable(1);
