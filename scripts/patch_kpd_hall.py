@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""给 kpd 加回霍尔皮套传感器支持（合盖休眠 / 开盖唤醒）。
+"""给 kpd 加回霍尔皮套传感器支持（合盖熄屏 / 开盖亮屏）。
 
 === 硬件证据（全部实测/反汇编，非猜测）===
 1) 原厂 3.18.35 内核里有完整实现（从 boot.img 解压的 Image 里抠出的字符串）：
@@ -16,7 +16,7 @@
        hall_1 {
            compatible      = "mediatek,hall-eint";
            hall_eint-gpio  = <&gpio 0x7c 0>;    /* GPIO 124 = EINT 124 */
-           interrupts      = <0x7c 0x2>;         /* EINT 124, 下降沿 */
+           interrupts      = <0x7c 0x2>;
            pinctrl-names   = "default", "hall_as_int";
            status          = "okay";
        };
@@ -27,16 +27,18 @@
 
 === 本补丁做什么 ===
 在 kpd.c 里插入一段独立的 Hall EINT 支持（不改原厂 keypad 逻辑）：
-  A. 全局变量 + work_struct + wakelock
-  B. hall_eint_handler → 调度 work，持 wakelock
-  C. hall_eint_work → 读 GPIO 电平判断合盖/开盖，去抖后上报 KEY_POWER 唤醒
-  D. hall_eint_init() → 找 "mediatek,hall-eint" 节点、irq_of_parse_and_map、request_irq
-  E. 在 kpd_mod_init() 末尾调用 hall_eint_init()
+  A. 霍尔 EINT 注册双边沿（rising + falling），100ms 去抖后读 GPIO 实际电平；
+  B. 用 fb_notifier 跟踪屏幕亮灭（FB_EVENT_BLANK）；
+  C. 只在屏幕状态不符合盖状态时发一次 KEY_POWER：
+       合盖（closed）且屏幕亮 -> 熄屏
+       开盖（open）且屏幕熄 -> 亮屏
+     其它情况不发，避免无条件 toggling / 错位反相；
+  D. 在 kpd_mod_init() 末尾调用 s3pro_hall_init()。
 
-为什么不直接移植原厂那套 bl_status 背光控制：
-  原厂依赖 7.0 的背光 HAL 私有接口，LOS15.1 没有；更稳妥的做法是
-  走标准 input KEY_POWER 事件 —— Framework 的 PowerManager 收到后自然亮屏，
-  与系统版本无关。
+为什么不用 Android 原生 SW_LID：
+  当前 ROM 的 PhoneWindowManager 是 mLidControlsSleep=false；实测 RRO override
+  config_lidControlsSleep 在 system_server 中不生效（Overlay enabled + idmap 映射
+  仍 false）。所以先采用状态感知 KEY_POWER 方案，不依赖 framework 配置。
 
 用法：
     python patch_kpd_hall.py <内核树根> [--dry-run]
@@ -52,24 +54,84 @@ MARK = "S3PRO_KPD_HALL"
 # 注入代码：变量 + 中断处理 + work + 初始化
 # ---------------------------------------------------------------------------
 BLOCK = r"""
-/* S3PRO_KPD_HALL: 霍尔皮套传感器（合盖休眠 / 开盖唤醒）---------------------
- * 硬件：i2c 之外的一路 GPIO EINT，DTB 节点 hall_1 compatible="mediatek,hall-eint"
- *       hall_eint-gpio = <&gpio 0x7c 0>, interrupts = <0x7c 0x2> (EINT124 下降沿)
- * 行为：开盖瞬间上报 KEY_POWER 唤醒系统；合盖不做强制灭屏（交由 Framework
- *       的 proximity/cover 策略），避免和通话距离传感器冲突。
- * 为什么不用原厂的 bl_status 直接关背光：那依赖 7.0 私有背光接口，LOS15.1 没有。
+/* S3PRO_KPD_HALL: 霍尔皮套传感器（合盖熄屏 / 开盖亮屏）---------------------
+ * 硬件：EINT124 / GPIO124，DTB hall_1 compatible="mediatek,hall-eint"。
+ *      hall_eint-gpio = <&gpio 0x7c 0>，interrupts = <0x7c 0x2>。
+ * 实测极性：磁体靠近（合盖）是下降沿/低电平；远离（开盖）是上升沿/高电平。
+ * 不能无条件模拟 KEY_POWER toggle；只在屏幕状态不符合盖状态时发一次：
+ *   合盖且屏幕亮 -> 熄屏；开盖且屏幕熄 -> 亮屏。
+ * 屏幕亮灭由 fb_notifier 的 FB_EVENT_BLANK 跟踪。
  */
 static int s3pro_hall_irq;
 static struct work_struct s3pro_hall_work;
 static struct wake_lock s3pro_hall_wakelock;
+static struct notifier_block s3pro_hall_fb_nb;
 static unsigned long s3pro_hall_jiffies;
+static int s3pro_hall_gpio = -1;
+static int s3pro_hall_closed = -1;	/* -1=unknown, 0=open, 1=closed */
+static int s3pro_hall_screen_off;	/* 1=screen off */
 static int s3pro_hall_inited;
+
+static int s3pro_hall_fb_notify(struct notifier_block *nb,
+				unsigned long event, void *data)
+{
+	struct fb_event *evdata = data;
+	int blank;
+
+	if (event != FB_EVENT_BLANK || evdata == NULL || evdata->data == NULL)
+		return NOTIFY_OK;
+	blank = *(int *)evdata->data;
+	s3pro_hall_screen_off = (blank != FB_BLANK_UNBLANK);
+	return NOTIFY_OK;
+}
+
+static void s3pro_hall_report_power(void)
+{
+	input_report_key(kpd_input_dev, KEY_POWER, 1);
+	input_sync(kpd_input_dev);
+	input_report_key(kpd_input_dev, KEY_POWER, 0);
+	input_sync(kpd_input_dev);
+}
+
+static void s3pro_hall_work_func(struct work_struct *work)
+{
+	int closed;
+	int screen_off;
+	int need_power = 0;
+
+	/* 中断 handler 已过滤 100ms 内的重复边沿；这里再等 20ms 读稳定电平。 */
+	msleep(20);
+	if (s3pro_hall_gpio >= 0)
+		closed = !gpio_get_value(s3pro_hall_gpio);
+	else
+		closed = s3pro_hall_closed;	/* 兜底：无 GPIO 时保持上次状态 */
+	if (closed < 0) {
+		pr_alert("[S3PRO_KPD_HALL] no valid level, skip\n");
+		return;
+	}
+	if (closed == s3pro_hall_closed)
+		return;
+
+	s3pro_hall_closed = closed;
+	screen_off = s3pro_hall_screen_off;
+
+	if (closed && !screen_off)
+		need_power = 1;		/* cover closed while screen on -> off */
+	else if (!closed && screen_off)
+		need_power = 1;		/* cover open while screen off -> on */
+
+	pr_alert("[S3PRO_KPD_HALL] lid=%s screen_off=%d -> %s\n",
+		 closed ? "closed" : "open", screen_off,
+		 need_power ? "report KEY_POWER" : "no action");
+	if (need_power)
+		s3pro_hall_report_power();
+}
 
 static irqreturn_t s3pro_hall_eint_handler(int irq, void *dev_id)
 {
 	unsigned long flags;
 
-	/* 机械抖动：100ms 内的重复中断直接忽略 */
+	/* 机械抖动：100ms 内的重复中断直接忽略 (rising/falling 都会进来)。 */
 	local_irq_save(flags);
 	if (time_before(jiffies, s3pro_hall_jiffies + msecs_to_jiffies(100))) {
 		local_irq_restore(flags);
@@ -81,16 +143,6 @@ static irqreturn_t s3pro_hall_eint_handler(int irq, void *dev_id)
 	wake_lock_timeout(&s3pro_hall_wakelock, msecs_to_jiffies(1000));
 	schedule_work(&s3pro_hall_work);
 	return IRQ_HANDLED;
-}
-
-static void s3pro_hall_work_func(struct work_struct *work)
-{
-	/* 开盖 = 唤醒事件：模拟一次电源键短按，让 PowerManager 亮屏 */
-	input_report_key(kpd_input_dev, KEY_POWER, 1);
-	input_sync(kpd_input_dev);
-	input_report_key(kpd_input_dev, KEY_POWER, 0);
-	input_sync(kpd_input_dev);
-	pr_alert("[S3PRO_KPD_HALL] cover open: report KEY_POWER to wake\n");
 }
 
 static int __init s3pro_hall_init(void)
@@ -107,23 +159,43 @@ static int __init s3pro_hall_init(void)
 		return 0;
 	}
 
-	/* 优先用 DTB 的 interrupts 属性（<0x7c 0x2> → EINT124 下降沿）。
-	 * 老 DTB 若没写 interrupts，则回退到 hall_eint-gpio 属性。 */
 	s3pro_hall_irq = irq_of_parse_and_map(node, 0);
 	if (!s3pro_hall_irq) {
-		u32 gpio = 0;
-		if (of_property_read_u32(node, "hall_eint-gpio", &gpio) || !gpio) {
-			pr_alert("[S3PRO_KPD_HALL] no irq and no hall_eint-gpio\n");
-			return 0;
-		}
-		s3pro_hall_irq = gpio_to_irq(gpio);
+		pr_alert("[S3PRO_KPD_HALL] no irq\n");
+		return 0;
+	}
+
+	/* <&pio 0x7c 0> -> GPIO124；必须真正请求 GPIO 才能稳定读电平。 */
+	s3pro_hall_gpio = of_get_named_gpio(node, "hall_eint-gpio", 0);
+	if (s3pro_hall_gpio < 0) {
+		pr_alert("[S3PRO_KPD_HALL] no hall_eint-gpio (%d)\n",
+			 s3pro_hall_gpio);
+		return 0;
+	}
+	ret = gpio_request(s3pro_hall_gpio, "s3pro_hall");
+	if (ret) {
+		pr_alert("[S3PRO_KPD_HALL] gpio_request(%d) fail %d\n",
+			 s3pro_hall_gpio, ret);
+		s3pro_hall_gpio = -1;
+	} else {
+		s3pro_hall_closed = !gpio_get_value(s3pro_hall_gpio);
+		pr_alert("[S3PRO_KPD_HALL] initial gpio=%d closed=%d\n",
+			 s3pro_hall_gpio, s3pro_hall_closed);
 	}
 
 	INIT_WORK(&s3pro_hall_work, s3pro_hall_work_func);
 	wake_lock_init(&s3pro_hall_wakelock, WAKE_LOCK_SUSPEND, "s3pro_hall");
 
+	/* 跟踪屏幕状态：FB_BLANK_UNBLANK=亮，其它 blank=灭。 */
+	s3pro_hall_fb_nb.notifier_call = s3pro_hall_fb_notify;
+	s3pro_hall_fb_nb.next = NULL;
+	s3pro_hall_fb_nb.priority = 0;
+	ret = fb_register_client(&s3pro_hall_fb_nb);
+	if (ret)
+		pr_alert("[S3PRO_KPD_HALL] fb_register_client fail %d\n", ret);
+
 	ret = request_irq(s3pro_hall_irq, s3pro_hall_eint_handler,
-			  IRQF_TRIGGER_FALLING,
+			  IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
 			  "S3PRO_KPD_HALL", NULL);
 	if (ret) {
 		pr_alert("[S3PRO_KPD_HALL] request_irq(%d) fail %d\n",
@@ -132,18 +204,16 @@ static int __init s3pro_hall_init(void)
 		return 0;	/* 不致命：不影响原厂按键 */
 	}
 
-	enable_irq_wake(s3pro_hall_irq);
+	/* skip+wakelock 方案下系统不会真正 suspend；无需 enable_irq_wake。 */
 	s3pro_hall_inited = 1;
-	pr_alert("[S3PRO_KPD_HALL] ready: irq=%d (EINT from hall_1)\n",
-		 s3pro_hall_irq);
+	pr_alert("[S3PRO_KPD_HALL] ready: irq=%d gpio=%d\n",
+		 s3pro_hall_irq, s3pro_hall_gpio);
 	return 0;
 }
 """
 
 # 在 kpd_pdrv_probe 末尾调用（必须晚于 kpd_input_dev 创建，
 # 因为 hall work 里会 input_report_key(kpd_input_dev, KEY_POWER)）。
-# 锚点用 probe 函数里 platform_driver_register 之后的 smartbook 分支收尾处，
-# 但更稳的是 module_init 里 platform_driver_register 之后 —— 此时 probe 已同步跑完。
 INIT_ANCHOR = ("\tr = platform_driver_register(&kpd_pdrv);\n"
                "\tif (r) {\n"
                "\t\tkpd_info(\"register driver failed (%d)\\n\", r);\n"
@@ -153,6 +223,9 @@ INIT_CALL = (INIT_ANCHOR + "\n\n"
              "\t/* S3PRO_KPD_HALL: 注册霍尔皮套 EINT（probe 之后，kpd_input_dev 已就绪；\n"
              "\t * 失败不影响原厂按键功能） */\n"
              "\ts3pro_hall_init();")
+
+INC_ANCHOR = "#include <linux/wakelock.h>"
+INC_LINE = "#include <linux/wakelock.h>\n#include <linux/fb.h>\n#include <linux/of_gpio.h>"
 
 
 def read(path):
@@ -165,14 +238,20 @@ def patch_text(src):
         return src, [], True
 
     changes = []
-    # 1) 定义 Hall 代码块：放在 kpd_pdrv 定义之后、kpd_memory_setting 之前
+    # 0) include fb.h（fb_register_client / struct fb_event）
+    if src.count(INC_ANCHOR) != 1:
+        raise SystemExit("找不到 #include <linux/wakelock.h> 锚点")
+    src = src.replace(INC_ANCHOR, INC_LINE, 1)
+    changes.append("加入 linux/fb.h include")
+
+    # 1) 定义 Hall 代码块：放在 kpd_memory_setting 之前
     anchor_block = "/********************************************************************/\nstatic void kpd_memory_setting(void)"
     if src.count(anchor_block) != 1:
         raise SystemExit("找不到 kpd_memory_setting 前的锚点，结构不符")
     src = src.replace(anchor_block, BLOCK + "\n" + anchor_block, 1)
     changes.append("注入 Hall EINT 代码块")
 
-    # 2) 在 kpd_mod_init 开头调用
+    # 2) 在 kpd_mod_init 里调用（probe 后）
     if src.count(INIT_ANCHOR) != 1:
         raise SystemExit("找不到 kpd_mod_init 锚点，结构不符")
     src = src.replace(INIT_ANCHOR, INIT_CALL, 1)
@@ -181,8 +260,13 @@ def patch_text(src):
     # 3) 自检
     checks = {
         "MARK 在 pr_alert": 'pr_alert("[S3PRO_KPD_HALL]' in src,
-        "request_irq 存在": "request_irq(s3pro_hall_irq" in src,
-        "irq_of_parse_and_map": "irq_of_parse_and_map(node, 0)" in src,
+        "fb.h include": "#include <linux/fb.h>" in src,
+        "of_gpio.h include": "#include <linux/of_gpio.h>" in src,
+        "双边沿 IRQ": "IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING" in src,
+        "GPIO 读取": "gpio_get_value(s3pro_hall_gpio)" in src,
+        "fb_notifier": "fb_register_client(&s3pro_hall_fb_nb)" in src,
+        "合盖条件": "if (closed && !screen_off)" in src,
+        "开盖条件": "else if (!closed && screen_off)" in src,
         "KEY_POWER 上报": "input_report_key(kpd_input_dev, KEY_POWER" in src,
         "wakelock 初始化": "wake_lock_init(&s3pro_hall_wakelock" in src,
         "大括号平衡": src.count("{") == src.count("}"),
