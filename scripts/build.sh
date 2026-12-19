@@ -570,12 +570,11 @@ fi
 # ★ 唯一的显示兜底：熄屏不拆管线（保留面板 LK 初始化状态）。
 #   150+ 版试错证明内核 resume 重建 DSI/PHY 会黑屏；在拿到匹配源码前，
 #   这是唯一能正常显示的方案。默认 SKIP_TEARDOWN=1（开机即兜底）。
-#   ★重要（2026-12-18 最终整合报告 §3.3-5）：SKIP_TEARDOWN=1 时
-#   primary_display_suspend 第一行就 return，因此 dsi_start_fix /
-#   config_mipitx_fix / resume_rdma_fb / no_stop_loop / ulps_wakeup 这些
-#   "根治"补丁在默认配置下【全是死代码】（suspend/resume 根本不走）。
-#   它们只在 SKIP_TEARDOWN=0 做受控实验时才有意义。不要用"刷了补丁屏幕好"
-#   来判断根治补丁生效——那只是 skip 兜底在起作用。
+#   ★ 2026-12-19：sleep death 抓包定位到 kernel suspend 时 CMDQ 驱动会把
+#   仍活动的 Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP）当活动任务杀掉。
+#   现在 skip 路径会在停 CMDQ trigger loop 后才结束 suspend（保留 DSI/
+#   面板/供电，pgc->state 保持 DISP_ALIVE）；resume 时在 state==DISP_ALIVE
+#   分支重新启动 trigger loop。SKIP_TEARDOWN=0 仍只用于受控实验。
 if [ "${SKIP_TEARDOWN:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
     echo "--- 显示兜底：suspend 不拆管线（默认开）---"
     "$PY" "$ROOT/scripts/patch_skip_teardown.py" . || die "skip teardown 补丁失败"
