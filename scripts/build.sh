@@ -572,10 +572,11 @@ fi
 #   这是唯一能正常显示的方案。默认 SKIP_TEARDOWN=1（开机即兜底）。
 #   ★ 2026-12-19：sleep death 抓包定位到 kernel suspend 时 CMDQ 驱动会把
 #   仍活动的 Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP）当活动任务杀掉；
-#   停 loop 后 resume 也无法恢复（MUTEX0_STREAM_EOF 仍超时）。现在 skip 生效时
-#   primary_display_suspend 开头直接返回保持 trigger loop 常驻，并在
-#   cmdq/v2/cmdq_driver.c 的 cmdq_suspend() 里跳过 cmdqCoreSuspend()。
-#   SKIP_TEARDOWN=0 仍只用于受控实验。
+#   停 loop 后 resume 也无法恢复（MUTEX0_STREAM_EOF 仍超时）。只跳过 cmdqCoreSuspend
+#   也不够：系统真正进入 suspend 后显示仍失去 VSYNC/MUTEX0 事件。现在 skip 生效时
+#   primary_display_suspend 开头直接返回保持 trigger loop 常驻，用 s3pro_skip_display
+#   wakelock 阻止系统 suspend，并在 cmdq/v2/cmdq_driver.c 的 cmdq_suspend() 里跳过
+#   cmdqCoreSuspend() 作为额外防线。SKIP_TEARDOWN=0 仍只用于受控实验。
 if [ "${SKIP_TEARDOWN:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
     echo "--- 显示兜底：suspend 不拆管线（默认开）---"
     "$PY" "$ROOT/scripts/patch_skip_teardown.py" . || die "skip teardown 补丁失败"

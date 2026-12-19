@@ -12,13 +12,16 @@
    不拆管线、不推 sleep 表、不动 DSI/面板/供电。
    ★ trigger loop 必须一直活着。2026-12-19 实测：先停 loop 再在 resume 重启
      并触发首帧，仍然等不到 MUTEX0_STREAM_EOF，wake 后 CMDQ SW timeout。
-2. skip 生效时冻结 display_idle_detect（gSkipIdleDetect=1）、关闭 ESD 唤醒。
+   ★ 实测只跳过 cmdqCoreSuspend 仍不够：只要系统真的进入 suspend，
+     wake 后 VSYNC/MUTEX0 事件仍然消失。因此 skip 生效时用内核 wakelock
+     阻止系统 suspend（否则显示硬件会被 suspend 停掉）。
+2. skip 生效时冻结 display_idle_detect（gSkipIdleDetect=1）、关闭 ESD 唤醒，
+   并持有 "s3pro_skip_display" 的 WAKE_LOCK_SUSPEND wakelock；resume 释放。
 3. 给 CMDQ v2 的 cmdq_suspend() 加分支：skip 生效时直接 return 0，
    不执行 cmdqCoreSuspend()。否则 kernel suspend 会看到 Scenario 11
-   (CMDQ_SCENARIO_TRIGGER_LOOP) 并把 trigger loop kill 掉；这已在实机抓包中
-   确认会导致 wake 后一直等 MUTEX0_STREAM_EOF。
-4. resume 的 state==DISP_ALIVE 快速返回路径恢复 idle detect / ESD；
-   trigger loop 没被停过，不需要重启。
+   (CMDQ_SCENARIO_TRIGGER_LOOP) 并把 trigger loop kill 掉；这是额外的防线。
+4. resume 的 state==DISP_ALIVE 快速返回路径释放 wakelock，并恢复
+   idle detect / ESD；trigger loop 没被停过，不需要重启。
 
 === 与已删除补丁的关系 ===
 替代 patch_disp_debug.py（那个大杂烩含 20+ 诊断探针 + skip 逻辑）。
@@ -39,6 +42,8 @@ DECL = ('''/* S3PRO_SKIP_TEARDOWN: 熄屏不拆管线兜底。
  * 0 = 完整拆卸（黑屏场景，仅供拿源码后调试用）
  */
 u32 s3pro_skip_teardown = 1;
+/* skip 生效时阻止系统 suspend；否则显示硬件会在 suspend 后失去 VSYNC/MUTEX0 事件 */
+static struct wake_lock s3pro_skip_wakelock;
 
 ''')
 
@@ -47,6 +52,7 @@ NODE_FUNC = '''static void s3pro_skip_dbg_init(void)
 {
 	struct dentry *d;
 
+	wake_lock_init(&s3pro_skip_wakelock, WAKE_LOCK_SUSPEND, "s3pro_skip_display");
 	d = debugfs_create_dir("s3pro_skip", NULL);
 	if (IS_ERR_OR_NULL(d))
 		return;
@@ -59,9 +65,11 @@ NODE_FUNC = '''static void s3pro_skip_dbg_init(void)
 # 3) suspend 开头直接返回，保持 trigger loop 一直运行
 SUSPEND_ANCHOR = "\tMMProfileLogEx(ddp_mmp_get_events()->primary_suspend, MMProfileFlagStart, 0, 0);"
 SUSPEND_NEW = '''\tif (s3pro_skip_teardown) {
+\t\tif (!wake_lock_active(&s3pro_skip_wakelock))
+\t\t\twake_lock(&s3pro_skip_wakelock);
 \t\tgSkipIdleDetect = 1;
 \t\tprimary_display_esd_check_enable(0);
-\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: skip teardown, keep trigger loop/DSI/panel powered\\n");
+\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: skip teardown, hold wake lock, keep trigger loop/DSI/panel powered\\n");
 \t\treturn DISP_STATUS_OK;
 \t}
 ''' + SUSPEND_ANCHOR
@@ -76,7 +84,8 @@ RESUME_ANCHOR = '''\t_primary_path_lock(__func__);
 RESUME_NEW = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
-\t\tif (s3pro_skip_teardown) {
+\t\tif (wake_lock_active(&s3pro_skip_wakelock)) {
+\t\t\twake_unlock(&s3pro_skip_wakelock);
 \t\t\tprimary_display_esd_check_enable(1);
 \t\t\tgSkipIdleDetect = 0;
 \t\t}
@@ -142,7 +151,7 @@ def main():
 
     # --- primary_display.c ---
     t = t.replace('#include "disp_drv_log.h"',
-                  '#include "disp_drv_log.h"\n#include <linux/debugfs.h>\n#include <linux/fs.h>',
+                  '#include "disp_drv_log.h"\n#include <linux/debugfs.h>\n#include <linux/wakelock.h>\n#include <linux/fs.h>',
                   1)
     t = t.replace('#include <linux/fs.h>',
                   '#include <linux/fs.h>\n\n' + DECL + NODE_FUNC, 1)
@@ -158,8 +167,11 @@ def main():
         "MARK 在 pr_alert": 'pr_alert("[S3PRO_SKIP_TEARDOWN]' in t,
         "默认值为 1": "u32 s3pro_skip_teardown = 1;" in t,
         "非 static（cmdq 可见）": "static u32 s3pro_skip_teardown" not in t,
-        "suspend 提前返回": "suspend: skip teardown, keep trigger loop/DSI/panel powered" in t,
-        "resume 恢复 idle/ESD": "primary display path is already resume, skip\\n\");\n\t\tif (s3pro_skip_teardown)" in t,
+        "suspend 提前返回": "suspend: skip teardown, hold wake lock, keep trigger loop/DSI/panel powered" in t,
+        "wakelock 初始化": 'wake_lock_init(&s3pro_skip_wakelock, WAKE_LOCK_SUSPEND, "s3pro_skip_display")' in t,
+        "wakelock 头文件": "#include <linux/wakelock.h>" in t,
+        "resume 释放 wakelock/idle/ESD": ("if (wake_lock_active(&s3pro_skip_wakelock)) {" in t
+                                          and "wake_unlock(&s3pro_skip_wakelock);" in t),
         "trigger loop 不再被停": "s3pro_skip_loop_stopped" not in t,
         "cmdq suspend skip 消息": "cmdq_suspend skipped (keep trigger loop alive)" in c,
         "cmdq suspend skip 分支": "if (s3pro_skip_teardown) {" in c,
