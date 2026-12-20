@@ -310,6 +310,37 @@ static void lcm_suspend_power(void)
 	MDELAY(5);
 }
 
+/* S3PRO_BOE_PANEL_OFF: 只切 panel display off/on，不动 DSI/供电/reset。
+ * display off = 0x28；display on = 0x29（不发送 sleep-in 0x10）。
+ * 供 skip 管线在 trigger loop 已停时做低功耗实验；正常 suspend 不调用。 */
+static struct LCM_setting_table lcm_s3pro_display_off_setting[] = {
+	{0x28, 0, {}},
+	{REGFLAG_DELAY, 20, {}},
+	{REGFLAG_END_OF_TABLE, 0x00, {}},
+};
+
+static struct LCM_setting_table lcm_s3pro_display_on_setting[] = {
+	{0x29, 0, {}},
+	{REGFLAG_DELAY, 40, {}},
+	{REGFLAG_END_OF_TABLE, 0x00, {}},
+};
+
+void s3pro_boe_display_off(void)
+{
+	LCM_LOGI("[S3PRO_BOE_PANEL_OFF] display off 0x28 (DSI/power kept)\n");
+	push_table(lcm_s3pro_display_off_setting,
+		   sizeof(lcm_s3pro_display_off_setting) /
+		   sizeof(struct LCM_setting_table), 1);
+}
+
+void s3pro_boe_display_on(void)
+{
+	LCM_LOGI("[S3PRO_BOE_PANEL_OFF] display on 0x29\n");
+	push_table(lcm_s3pro_display_on_setting,
+		   sizeof(lcm_s3pro_display_on_setting) /
+		   sizeof(struct LCM_setting_table), 1);
+}
+
 static unsigned int lcm_compare_id(void)
 {
 	/*
