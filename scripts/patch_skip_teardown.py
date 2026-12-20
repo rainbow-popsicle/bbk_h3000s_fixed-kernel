@@ -46,10 +46,10 @@ u32 s3pro_skip_teardown = 1;
 static u32 s3pro_skip_hold_awake = 1;
 /* 1=熄屏时只停 CMDQ trigger loop（236 实测可恢复，默认）；0=loop 常驻 */
 static u32 s3pro_skip_stop_loop = 1;
-/* 1=在 stop_loop 基础上再发 panel display off/on（实验1，默认0） */
-static u32 s3pro_skip_panel_off;
-/* 1=panel_off 时使用 sleep-in 0x10/ sleep-out 0x11 路径（实验2，默认0） */
-static u32 s3pro_skip_panel_sleep;
+/* 1=在 stop_loop 基础上再发 panel display off/on（239 实测正常，默认1） */
+static u32 s3pro_skip_panel_off = 1;
+/* 1=panel_off 时使用 sleep-in 0x10/ sleep-out 0x11 路径（239 实测正常，默认1） */
+static u32 s3pro_skip_panel_sleep = 1;
 /* 1=当前已向面板发过 display off，等待 resume 发 display on */
 static u32 s3pro_skip_panel_asleep;
 /* 1=skip 已停掉 trigger loop，等待 resume 重新启动 */
