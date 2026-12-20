@@ -44,8 +44,8 @@ DECL = ('''/* S3PRO_SKIP_TEARDOWN: 熄屏不拆管线兜底。
 u32 s3pro_skip_teardown = 1;
 /* 1=熄屏时持有 wakelock（当前稳定默认）；0=不持有，允许系统真正 suspend（DDRPHY 实验） */
 static u32 s3pro_skip_hold_awake = 1;
-/* 1=熄屏时只停 CMDQ trigger loop（低风险实验）；0=loop 常驻（默认） */
-static u32 s3pro_skip_stop_loop;
+/* 1=熄屏时只停 CMDQ trigger loop（236 实测可恢复，默认）；0=loop 常驻 */
+static u32 s3pro_skip_stop_loop = 1;
 /* 1=skip 已停掉 trigger loop，等待 resume 重新启动 */
 static u32 s3pro_skip_loop_stopped;
 /* skip 生效时阻止系统 suspend；否则显示硬件会在 suspend 后失去 VSYNC/MUTEX0 事件 */
