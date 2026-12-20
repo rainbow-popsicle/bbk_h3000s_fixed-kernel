@@ -586,13 +586,13 @@ fi
 
 # ✦ SPM suspend 实验：保留 DDRPHY 供电，让显示管线在 CPU 深睡后仍能取帧。
 #   只加一个 SPM sleep flag；不会自动释放 s3pro_skip_display wakelock。
-#   2026-12-20 新线索（此前未测）：DDRPHY 默认在 suspend 掉电，显示 RDMA/OVL
-#   从 DRAM 取帧会停，可能解释失去 VSYNC/MUTEX0。默认开实验，失败可回退。
-if [ "${DDRPHY_KEEP_ON:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_spm_ddrphy.py" ]; then
+#   2026-12-20 实验结论：仅保留 DDRPHY 供电仍会睡死，不是充分条件；
+#   默认关闭，仅留作以后对照。需要时显式 DDRPHY_KEEP_ON=1。
+if [ "${DDRPHY_KEEP_ON:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_spm_ddrphy.py" ]; then
     echo "--- SPM suspend 实验：保留 DDRPHY 供电 ---"
     "$PY" "$ROOT/scripts/patch_spm_ddrphy.py" . || die "SPM DDRPHY 补丁失败"
 else
-    echo "跳过 SPM DDRPHY 实验（DDRPHY_KEEP_ON=${DDRPHY_KEEP_ON:-1}）"
+    echo "跳过 SPM DDRPHY 实验（DDRPHY_KEEP_ON=${DDRPHY_KEEP_ON:-0}）"
 fi
 
 
@@ -1230,7 +1230,7 @@ CHECK_MARKS=""
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
 [ "${TOUCH_GESTURE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_GT911_GESTURE"
-[ "${DDRPHY_KEEP_ON:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SPM_KEEP_DDRPHY"
+[ "${DDRPHY_KEEP_ON:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SPM_KEEP_DDRPHY"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then

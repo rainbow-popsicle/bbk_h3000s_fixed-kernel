@@ -44,6 +44,10 @@ DECL = ('''/* S3PRO_SKIP_TEARDOWN: 熄屏不拆管线兜底。
 u32 s3pro_skip_teardown = 1;
 /* 1=熄屏时持有 wakelock（当前稳定默认）；0=不持有，允许系统真正 suspend（DDRPHY 实验） */
 static u32 s3pro_skip_hold_awake = 1;
+/* 1=熄屏时只停 CMDQ trigger loop（低风险实验）；0=loop 常驻（默认） */
+static u32 s3pro_skip_stop_loop;
+/* 1=skip 已停掉 trigger loop，等待 resume 重新启动 */
+static u32 s3pro_skip_loop_stopped;
 /* skip 生效时阻止系统 suspend；否则显示硬件会在 suspend 后失去 VSYNC/MUTEX0 事件 */
 static struct wake_lock s3pro_skip_wakelock;
 
@@ -60,6 +64,8 @@ NODE_FUNC = '''static void s3pro_skip_dbg_init(void)
 		return;
 	debugfs_create_u32("teardown", 0644, d, &s3pro_skip_teardown);
 	debugfs_create_u32("hold_awake", 0644, d, &s3pro_skip_hold_awake);
+	debugfs_create_u32("stop_loop", 0644, d, &s3pro_skip_stop_loop);
+	debugfs_create_u32("loop_stopped", 0444, d, &s3pro_skip_loop_stopped);
 	pr_alert("[S3PRO_SKIP_TEARDOWN] ready: /sys/kernel/debug/s3pro_skip/teardown (default=1)\\n");
 }
 
@@ -72,12 +78,33 @@ SUSPEND_NEW = '''\tif (s3pro_skip_teardown) {
 \t\t\tif (!wake_lock_active(&s3pro_skip_wakelock))
 \t\t\t\twake_lock(&s3pro_skip_wakelock);
 \t\t}
-\t\tgSkipIdleDetect = 1;
-\t\tprimary_display_esd_check_enable(0);
-\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: skip teardown, hold wake lock, keep trigger loop/DSI/panel powered\\n");
-\t\treturn DISP_STATUS_OK;
+\t\tif (s3pro_skip_loop_stopped) {
+\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: trigger loop already stopped\\n");
+\t\t\treturn DISP_STATUS_OK;
+\t\t}
+\t\tif (!s3pro_skip_stop_loop) {
+\t\t\tgSkipIdleDetect = 1;
+\t\t\tprimary_display_esd_check_enable(0);
+\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: skip teardown, hold wake lock, keep trigger loop/DSI/panel powered\\n");
+\t\t\treturn DISP_STATUS_OK;
+\t\t}
+\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: stop trigger loop experiment, wakelock held\\n");
 \t}
 ''' + SUSPEND_ANCHOR
+
+# 3b) stop only the CMDQ trigger loop; keep DSI/panel power and wakelock
+SUSPEND_STOP_ANCHOR = '''\tDISPCHECK("[POWER]display cmdq trigger loop stop[begin]\\n");
+\t_cmdq_stop_trigger_loop();
+\tDISPCHECK("[POWER]display cmdq trigger loop stop[end]\\n");
+'''
+SUSPEND_STOP_NEW = SUSPEND_STOP_ANCHOR + '''\tif (s3pro_skip_teardown) {
+\t\tgSkipIdleDetect = 1;
+\t\tprimary_display_esd_check_enable(0);
+\t\ts3pro_skip_loop_stopped = 1;
+\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: trigger loop stopped, keep DSI/panel powered, wakelock held\\n");
+\t\tgoto done;
+\t}
+'''
 
 # 4) resume 的 state==DISP_ALIVE 快速返回路径：恢复 idle / ESD
 RESUME_ANCHOR = '''\t_primary_path_lock(__func__);
@@ -90,6 +117,15 @@ RESUME_NEW = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
 \t\tif (s3pro_skip_teardown) {
+\t\t\tif (s3pro_skip_loop_stopped) {
+\t\t\t\tif (primary_display_is_video_mode()) {
+\t\t\t\t\tdpmgr_path_trigger(pgc->dpmgr_handle, NULL, CMDQ_DISABLE);
+\t\t\t\t\t_cmdq_insert_wait_frame_done_token();
+\t\t\t\t}
+\t\t\t\t_cmdq_start_trigger_loop();
+\t\t\t\ts3pro_skip_loop_stopped = 0;
+\t\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] resume: trigger loop restarted\\n");
+\t\t\t}
 \t\t\tif (wake_lock_active(&s3pro_skip_wakelock))
 \t\t\t\twake_unlock(&s3pro_skip_wakelock);
 \t\t\tprimary_display_esd_check_enable(1);
@@ -145,6 +181,7 @@ def main():
     must = {
         "suspend 锚点": t.count(SUSPEND_ANCHOR),
         "resume skip 锚点": t.count(RESUME_ANCHOR),
+        "suspend stop-loop 锚点": t.count(SUSPEND_STOP_ANCHOR),
         "cmdq_suspend 锚点": c.count(CMDQ_ANCHOR),
         "include disp_drv_log.h": t.count('#include "disp_drv_log.h"'),
         "init 锚点 pregulator": t.count("	pregulator = dev;\n	dprec_init();"),
@@ -164,6 +201,7 @@ def main():
     t = t.replace("	pregulator = dev;\n	dprec_init();",
                   "	pregulator = dev;\n	dprec_init();\n	s3pro_skip_dbg_init();", 1)
     t = t.replace(SUSPEND_ANCHOR, SUSPEND_NEW, 1)
+    t = t.replace(SUSPEND_STOP_ANCHOR, SUSPEND_STOP_NEW, 1)
     t = t.replace(RESUME_ANCHOR, RESUME_NEW, 1)
 
     # --- cmdq/v2/cmdq_driver.c ---
@@ -178,7 +216,9 @@ def main():
         "wakelock 头文件": "#include <linux/wakelock.h>" in t,
         "resume 释放 wakelock/idle/ESD": ("if (wake_lock_active(&s3pro_skip_wakelock))" in t
                                           and "wake_unlock(&s3pro_skip_wakelock);" in t),
-        "trigger loop 不再被停": "s3pro_skip_loop_stopped" not in t,
+        "stop loop 开关": "s3pro_skip_stop_loop" in t and "s3pro_skip_loop_stopped" in t,
+        "stop loop 调用": "_cmdq_stop_trigger_loop();" in t and "s3pro_skip_loop_stopped = 1;" in t,
+        "resume 重启 loop": "_cmdq_start_trigger_loop();" in t and "s3pro_skip_loop_stopped = 0;" in t,
         "cmdq suspend skip 消息": "cmdq_suspend skipped (keep trigger loop alive)" in c,
         "cmdq suspend skip 分支": "if (s3pro_skip_teardown) {" in c,
         "debugfs 节点": 'debugfs_create_u32("teardown"' in t,
