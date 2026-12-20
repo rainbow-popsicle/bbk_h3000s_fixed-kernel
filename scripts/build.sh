@@ -935,12 +935,6 @@ if [ -f "$ROOT/scripts/patch_accdet_eint_polarity.py" ]; then
     "$PY" "$ROOT/scripts/patch_accdet_eint_polarity.py" . || die "ACCDET EINT polarity fix failed"
 fi
 
-# TEMPORARY: ACCDET diagnostics (remove after root cause is found)
-if [ -f "$ROOT/scripts/patch_accdet_debug.py" ]; then
-    echo "--- ACCDET diagnostics: verbose + EINT state ---"
-    "$PY" "$ROOT/scripts/patch_accdet_debug.py" . || die "ACCDET diagnostics patch failed"
-fi
-
 # ★ 霍尔皮套传感器（合盖休眠 / 开盖唤醒）
 #   原厂 3.18.35 在 kpd 里用 EINT 监听霍尔（字符串 hall_eint_register /
 #   "mediatek,hall-eint" / HALL report wakeup 都在原厂内核里）；
