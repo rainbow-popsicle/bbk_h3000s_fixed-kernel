@@ -50,6 +50,10 @@ static u32 s3pro_skip_stop_loop = 1;
 static u32 s3pro_skip_panel_off = 1;
 /* 1=panel_off 时使用 sleep-in 0x10/ sleep-out 0x11 路径（239 实测正常，默认1） */
 static u32 s3pro_skip_panel_sleep = 1;
+/* 1=sleep-in 后再关 DSI PHY/engine/digital 时钟（实验3，默认0） */
+static u32 s3pro_skip_dsi_clk_off;
+/* 1=当前 DSI 时钟已关，等待 resume 用 ddp_dsi_clk_on 恢复 */
+static u32 s3pro_skip_dsi_clk_off_state;
 /* 1=当前已向面板发过 display off，等待 resume 发 display on */
 static u32 s3pro_skip_panel_asleep;
 /* 1=skip 已停掉 trigger loop，等待 resume 重新启动 */
@@ -62,6 +66,8 @@ extern void s3pro_boe_display_off(void);
 extern void s3pro_boe_display_on(void);
 extern void s3pro_boe_panel_deep_sleep(void);
 extern void s3pro_boe_panel_wake(void);
+extern int ddp_dsi_clk_off(DISP_MODULE_ENUM module, void *cmdq_handle, unsigned int level);
+extern int ddp_dsi_clk_on(DISP_MODULE_ENUM module, void *cmdq_handle, unsigned int level);
 void __attribute__((weak)) s3pro_boe_display_off(void) {}
 void __attribute__((weak)) s3pro_boe_display_on(void) {}
 void __attribute__((weak)) s3pro_boe_panel_deep_sleep(void) {}
@@ -83,6 +89,8 @@ NODE_FUNC = '''static void s3pro_skip_dbg_init(void)
 	debugfs_create_u32("stop_loop", 0644, d, &s3pro_skip_stop_loop);
 	debugfs_create_u32("panel_off", 0644, d, &s3pro_skip_panel_off);
 	debugfs_create_u32("panel_sleep", 0644, d, &s3pro_skip_panel_sleep);
+	debugfs_create_u32("dsi_clk_off", 0644, d, &s3pro_skip_dsi_clk_off);
+	debugfs_create_u32("dsi_clk_off_state", 0444, d, &s3pro_skip_dsi_clk_off_state);
 	debugfs_create_u32("panel_asleep", 0444, d, &s3pro_skip_panel_asleep);
 	debugfs_create_u32("loop_stopped", 0444, d, &s3pro_skip_loop_stopped);
 	pr_alert("[S3PRO_SKIP_TEARDOWN] ready: /sys/kernel/debug/s3pro_skip/teardown (default=1)\\n");
@@ -130,6 +138,11 @@ SUSPEND_STOP_NEW = SUSPEND_STOP_ANCHOR + '''\tif (s3pro_skip_teardown) {
 \t\t\t\ts3pro_skip_panel_asleep = 1;
 \t\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: panel display-off sent (DSI/power kept)\\n");
 \t\t\t}
+\t\t\tif (s3pro_skip_dsi_clk_off && s3pro_skip_panel_asleep == 2) {
+\t\t\t\tddp_dsi_clk_off(_get_dst_module_by_lcm(pgc->plcm), NULL, 1);
+\t\t\t\ts3pro_skip_dsi_clk_off_state = 1;
+\t\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: DSI PHY/clocks off\\n");
+\t\t\t}
 \t\t}
 \t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] suspend: trigger loop stopped, keep DSI/panel powered, wakelock held\\n");
 \t\tgoto done;
@@ -147,6 +160,11 @@ RESUME_NEW = '''\t_primary_path_lock(__func__);
 \tif (pgc->state == DISP_ALIVE) {
 \t\tDISPCHECK("primary display path is already resume, skip\\n");
 \t\tif (s3pro_skip_teardown) {
+\t\t\tif (s3pro_skip_dsi_clk_off_state) {
+\t\t\t\tddp_dsi_clk_on(_get_dst_module_by_lcm(pgc->plcm), NULL, 1);
+\t\t\t\ts3pro_skip_dsi_clk_off_state = 0;
+\t\t\t\tDISPMSG("[S3PRO_SKIP_TEARDOWN] resume: DSI PHY/clocks on\\n");
+\t\t\t}
 \t\t\tif (s3pro_skip_panel_asleep) {
 \t\t\t\tif (s3pro_skip_panel_asleep == 2) {
 \t\t\t\t\ts3pro_boe_panel_wake();
@@ -262,6 +280,7 @@ def main():
         "panel_off 开关": "s3pro_skip_panel_off" in t and "s3pro_skip_panel_asleep" in t,
         "panel off/on 调用": "s3pro_boe_display_off();" in t and "s3pro_boe_display_on();" in t,
         "panel sleep 开关": "s3pro_skip_panel_sleep" in t and "s3pro_boe_panel_deep_sleep();" in t and "s3pro_boe_panel_wake();" in t,
+        "dsi clk 开关": "s3pro_skip_dsi_clk_off" in t and "ddp_dsi_clk_off(" in t and "ddp_dsi_clk_on(" in t,
         "cmdq suspend skip 消息": "cmdq_suspend skipped (keep trigger loop alive)" in c,
         "cmdq suspend skip 分支": "if (s3pro_skip_teardown) {" in c,
         "debugfs 节点": 'debugfs_create_u32("teardown"' in t,
