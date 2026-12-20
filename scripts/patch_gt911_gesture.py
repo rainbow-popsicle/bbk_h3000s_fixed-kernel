@@ -34,6 +34,9 @@ MARK = "S3PRO_GT911_GESTURE"
 # ---------------------------------------------------------------------------
 # 1. doze 状态 + 原型（放在 tpd 全局变量附近）
 # ---------------------------------------------------------------------------
+SLEEP_ANCHOR = "static s8 gtp_enter_sleep(struct i2c_client *client)\n{"
+SLEEP_NEW = "static s8 __maybe_unused gtp_enter_sleep(struct i2c_client *client)\n{"
+
 STATE_ANCHOR = "static int tpd_polling_time = 50;\n"
 STATE_NEW = STATE_ANCHOR + r'''
 /* S3PRO_GT911_GESTURE: doze / double-tap wake */
@@ -228,6 +231,7 @@ def patch_text(src):
 
     changes = []
     reps = [
+        ("mark enter_sleep unused", SLEEP_ANCHOR, SLEEP_NEW),
         ("doze state", STATE_ANCHOR, STATE_NEW),
         ("i2c read guard", I2C_READ_ANCHOR, I2C_READ_NEW),
         ("i2c write guard", I2C_WRITE_ANCHOR, I2C_WRITE_NEW),
@@ -254,6 +258,7 @@ def patch_text(src):
         "KEY_POWER": "input_report_key(tpd->dev, KEY_POWER, 1)" in src,
         "capability": "input_set_capability(tpd->dev, EV_KEY, KEY_POWER)" in src,
         "resume reset": "resume from doze, reset guitar" in src,
+        "old sleep maybe_unused": "__maybe_unused gtp_enter_sleep" in src,
         "大括号平衡": src.count("{") == src.count("}"),
     }
     for k, v in checks.items():
