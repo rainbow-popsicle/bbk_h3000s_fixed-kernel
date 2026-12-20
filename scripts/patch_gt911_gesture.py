@@ -11,7 +11,7 @@
 
 本补丁做（只在 GT911 驱动内追加，不改显示 skip）：
   1) 全局 doze 状态：DISABLED / ENABLED / WAKEUP；
-  2) tpd_suspend 改为进入 doze（写 0x8046=0x09，0x8040=0x08），
+  2) tpd_suspend 改为进入 doze（写 0x8046=0x08，0x8040=0x08），
      不再 disable_irq；tpd_halt=1 防止正常触摸处理；
   3) 触摸线程在 doze 状态下读 0x814B，识别 0xC0 == (v & 0xC0)
      的双击手势，上报 KEY_POWER（与 GT9XX_hotknot 一致），
@@ -96,7 +96,8 @@ I2C_WRITE_NEW = '''\tif (!ret)
 SEND_CFG_ANCHOR = "s32 gtp_send_cfg(struct i2c_client *client)\n{"
 SEND_CFG_NEW = r'''/* S3PRO_GT911_GESTURE: 进入 doze + double-click gesture 模式。
  * 从 GT9XX_hotknot/gt9xx_driver.c 的 gtp_enter_doze 移植；
- * 0x8046=0x09 是 double-click wakeup 的 gesture 配置。 */
+ * Goodix GT911 官方编程指南：先向 0x8046 写命令 8，再向 0x8040 写 8，
+ * 进入 Gesture mode（支持双击/滑动唤醒）。不要写 0x09（GT911 不认）。 */
 static s8 s3pro_gt911_enter_doze(struct i2c_client *client)
 {
 	s8 ret = -1;
@@ -106,7 +107,7 @@ static s8 s3pro_gt911_enter_doze(struct i2c_client *client)
 	for (retry = 0; retry < 5; retry++) {
 		buf[0] = 0x80;
 		buf[1] = 0x46;
-		buf[2] = 0x09;	/* double-click wakeup */
+		buf[2] = 0x08;	/* enter Gesture mode: command 8 to 0x8046 */
 		ret = gtp_i2c_write(client, buf, 3);
 		if (ret < 0) {
 			msleep(20);
