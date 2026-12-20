@@ -341,6 +341,39 @@ void s3pro_boe_display_on(void)
 		   sizeof(struct LCM_setting_table), 1);
 }
 
+/* S3PRO_BOE_PANEL_SLEEP: sleep-in 0x10，唤醒时 sleep-out 0x11 + 0x29。
+ * 仍不碰 DSI/供电/reset。供实验2在 stop_loop 的路径里使用。 */
+static struct LCM_setting_table lcm_s3pro_deep_sleep_in_setting[] = {
+	{0x28, 0, {}},
+	{0x10, 0, {}},
+	{REGFLAG_DELAY, 120, {}},
+	{REGFLAG_END_OF_TABLE, 0x00, {}},
+};
+
+static struct LCM_setting_table lcm_s3pro_wake_from_deep_setting[] = {
+	{0x11, 1, {0x00}},
+	{REGFLAG_DELAY, 120, {}},
+	{0x29, 1, {0x00}},
+	{REGFLAG_DELAY, 40, {}},
+	{REGFLAG_END_OF_TABLE, 0x00, {}},
+};
+
+void s3pro_boe_panel_deep_sleep(void)
+{
+	LCM_LOGI("[S3PRO_BOE_PANEL_SLEEP] sleep-in 0x28 + 0x10 (DSI/power kept)\n");
+	push_table(lcm_s3pro_deep_sleep_in_setting,
+		   sizeof(lcm_s3pro_deep_sleep_in_setting) /
+		   sizeof(struct LCM_setting_table), 1);
+}
+
+void s3pro_boe_panel_wake(void)
+{
+	LCM_LOGI("[S3PRO_BOE_PANEL_SLEEP] sleep-out 0x11 + display-on 0x29\n");
+	push_table(lcm_s3pro_wake_from_deep_setting,
+		   sizeof(lcm_s3pro_wake_from_deep_setting) /
+		   sizeof(struct LCM_setting_table), 1);
+}
+
 static unsigned int lcm_compare_id(void)
 {
 	/*
