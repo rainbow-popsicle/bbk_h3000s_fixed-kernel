@@ -922,6 +922,12 @@ else
     warn "scripts/patch_accdet_evsw.py 不存在 —— 耳机插拔仍不会切音频"
 fi
 
+# S3PRO_ACCDET_EINT_LOW: fix ACCDET EINT initial polarity from DTS (LEVEL_LOW)
+if [ -f "$ROOT/scripts/patch_accdet_eint_polarity.py" ]; then
+    echo "--- ACCDET EINT polarity fix (DTS LEVEL_LOW) ---"
+    "$PY" "$ROOT/scripts/patch_accdet_eint_polarity.py" . || die "ACCDET EINT polarity fix failed"
+fi
+
 # TEMPORARY: ACCDET diagnostics (remove after root cause is found)
 if [ -f "$ROOT/scripts/patch_accdet_debug.py" ]; then
     echo "--- ACCDET diagnostics: verbose + EINT state ---"
