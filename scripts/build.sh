@@ -80,7 +80,7 @@ step "0/6 检查补丁脚本是否齐全"
 MISSING=""
 for s in \
     patch_binder_modern.py \
-    patch_gt911_touch.py patch_gt911_keys.py \
+    patch_gt911_touch.py patch_gt911_keys.py patch_gt911_gesture.py \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
@@ -104,7 +104,7 @@ if [ -n "$MISSING" ]; then
     printf '\033[1;31m[error] CI 是从 GitHub 仓库 checkout 的，把缺失文件推到仓库后重跑。\033[0m\n' >&2
     exit 1
 fi
-echo "  全部补丁脚本都在 ✓（共 22 个）"
+echo "  全部补丁脚本都在 ✓"
 
 # --------------------------------------------------------------------------- #
 step "1/6 主机依赖（脚本版本 $BUILD_SH_VERSION）"
@@ -630,6 +630,19 @@ if [ "${GTP_KEYS:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_gt911_keys.py" ]; the
     "$PY" "$ROOT/scripts/patch_gt911_keys.py" . || die "触摸按键补丁失败"
 else
     echo "跳过触摸按键（GTP_KEYS=${GTP_KEYS:-1}）"
+fi
+
+# ★ GT911 熄屏双击唤醒（默认开启 TOUCH_GESTURE=1）
+#   原厂/同树 GT9XX_hotknot 有 doze 手势实现；GT911 当前驱动没有。
+#   本步只在 GT911 驱动内追加：
+#     - suspend 进入 doze（0x8046=0x09, 0x8040=0x08），保留 IRQ
+#     - 触摸线程读 0x814B，双击（0xC0 == v & 0xC0）上报 KEY_POWER
+#     - resume 退出 doze 并 reset guitar
+if [ "${TOUCH_GESTURE:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_gt911_gesture.py" ]; then
+    echo "--- 启用 GT911 熄屏双击唤醒（doze + gesture）---"
+    "$PY" "$ROOT/scripts/patch_gt911_gesture.py" . || die "GT911 手势补丁失败"
+else
+    echo "跳过 GT911 双击唤醒（TOUCH_GESTURE=${TOUCH_GESTURE:-1}）"
 fi
 
 
@@ -1205,6 +1218,7 @@ CHECK_MARKS=""
 [ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
 [ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
+[ "${TOUCH_GESTURE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_GT911_GESTURE"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then
