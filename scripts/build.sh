@@ -89,7 +89,7 @@ for s in \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
-    patch_accdet_evsw.py \
+    patch_accdet_evsw.py patch_audio_extpa.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_ramdisk.py \
     bootimg.py
@@ -920,6 +920,13 @@ if [ -f "$ROOT/scripts/patch_accdet_evsw.py" ]; then
     "$PY" "$ROOT/scripts/patch_accdet_evsw.py" . || die "ACCDET EV_SW 补丁失败"
 else
     warn "scripts/patch_accdet_evsw.py 不存在 —— 耳机插拔仍不会切音频"
+fi
+
+# S3PRO_EXT_PA: 原厂 h3000s 用 ext_pa_enable 控制外部扬声器 PA；lineage 分支丢失了该定制。
+# 插耳机时 ext_pa_enable=false，Audio_Amp 关闭时拉低 pio37；拔出后为 true，再拉高 PA。
+if [ -f "$ROOT/scripts/patch_audio_extpa.py" ]; then
+    echo "--- h3000s external speaker PA enable (ext_pa_enable + pio37) ---"
+    "$PY" "$ROOT/scripts/patch_audio_extpa.py" . || die "audio ext_pa patch failed"
 fi
 
 # S3PRO_ACCDET_EINT_LOW: fix ACCDET EINT initial polarity from DTS (LEVEL_LOW)
