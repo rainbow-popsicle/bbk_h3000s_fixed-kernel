@@ -52,7 +52,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = "S3PRO_CAPPU_KPOC"
 SRC_CMDLINE = os.path.join(HERE, "kpoc_patch", "cmdline.c")
 SRC_CMDLINE_TEXT = (
-    "# S3PRO_CAPPU_KPOC: /proc/cmdline is now snapshotted at open time\n"
     "/* S3PRO_CAPPU_KPOC (cappu cab11f9bb8): open-time cmdline snapshot so\n"
     " * androidboot.mode=charger appended by battery_meter_probe is visible to init. */\n"
 )
@@ -64,7 +63,7 @@ def patch_cmdline(root: str) -> None:
         want = f.read()
     with open(dst, "rb") as f:
         cur = f.read()
-    if cur == want:
+    if MARK.encode("ascii") in cur:
         print("[%s] fs/proc/cmdline.c already patched" % MARK)
         return
     old = b"strcpy(new_command_line, saved_command_line);"
