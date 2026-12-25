@@ -89,7 +89,7 @@ for s in \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
-    patch_accdet_evsw.py patch_audio_extpa.py \
+    patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_ramdisk.py \
     bootimg.py
@@ -927,6 +927,13 @@ fi
 if [ -f "$ROOT/scripts/patch_audio_extpa.py" ]; then
     echo "--- h3000s external speaker PA enable (ext_pa_enable + pio37) ---"
     "$PY" "$ROOT/scripts/patch_audio_extpa.py" . || die "audio ext_pa patch failed"
+fi
+
+# S3PRO_MIC_DEB0: stock h3000s DTS uses debounce0=0x2000 (for micbias1 voltage),
+# external boot.dtb carries generic 0x1500. Restore stock value after DT parse.
+if [ -f "$ROOT/scripts/patch_accdet_mic_debounce.py" ]; then
+    echo "--- h3000s stock ACCDET debounce0=0x2000 (micbias) ---"
+    "$PY" "$ROOT/scripts/patch_accdet_mic_debounce.py" . || die "ACCDET mic debounce patch failed"
 fi
 
 # S3PRO_ACCDET_EINT_LOW: fix ACCDET EINT initial polarity from DTS (LEVEL_LOW)
