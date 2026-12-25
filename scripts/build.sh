@@ -89,7 +89,7 @@ for s in \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
-    patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py \
+    patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py patch_cappu_kpoc.py patch_offline_charge.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
     patch_ramdisk.py \
     bootimg.py
@@ -942,6 +942,15 @@ if [ -f "$ROOT/scripts/patch_accdet_eint_polarity.py" ]; then
     "$PY" "$ROOT/scripts/patch_accdet_eint_polarity.py" . || die "ACCDET EINT polarity fix failed"
 fi
 
+# S3PRO_CAPPU_KPOC: cappu cab11f9bb8 off-mode charging fix (kernel power-off charging).
+#   fs/proc/cmdline.c: snapshot saved_command_line at open time so init sees
+#   battery_meter_probe's appended androidboot.mode=charger -> ro.bootmode=charger.
+#   battery_common.c: KPOC + charger present -> hold battery_suspend_lock.
+if [ -f "$ROOT/scripts/patch_cappu_kpoc.py" ]; then
+    echo "--- S3PRO_CAPPU_KPOC: port cappu off-mode charging (cmdline open-time + wake_lock) ---"
+    "$PY" "$ROOT/scripts/patch_cappu_kpoc.py" . || die "S3PRO_CAPPU_KPOC patch failed"
+fi
+
 # ★ 霍尔皮套传感器（合盖休眠 / 开盖唤醒）
 #   原厂 3.18.35 在 kpd 里用 EINT 监听霍尔（字符串 hall_eint_register /
 #   "mediatek,hall-eint" / HALL report wakeup 都在原厂内核里）；
@@ -1376,6 +1385,20 @@ if [ -f "$STOCK_BOOT" ]; then
         warn "scripts/patch_ramdisk.py 不存在：安全视频路径不会被关闭，硬解仍不可用"
     fi
 
+
+    # S3PRO_OFFLINE_CHARGE: fix the charger service binary path in the ramdisk.
+    # The ramdisk has /sbin/charger (Android 8.1 healthd charger; accepts -c),
+    # but init.mt8173.rc said '/sbin/healthd -c' and there is no /sbin/healthd.
+    # Combined with the KPOC source patch this lets off-mode charging work.
+    if [ -f "$ROOT/scripts/patch_offline_charge.py" ]; then
+        echo "--- S3PRO_OFFLINE_CHARGE: ramdisk charger service -> /sbin/charger -c ---"
+        "$PY" "$ROOT/scripts/patch_offline_charge.py" "$OUT/boot.img" \
+            || die "S3PRO_OFFLINE_CHARGE patch failed"
+        "$PY" "$ROOT/scripts/patch_offline_charge.py" "$OUT/boot.img" --check >/dev/null \
+            || die "S3PRO_OFFLINE_CHARGE verify failed"
+    else
+        warn "scripts/patch_offline_charge.py missing: offline charging charger path not fixed"
+    fi
 
     # 自检：内核里必须带 binder,hwbinder,vndbinder，否则 /dev/hwbinder 不会创建，
     # Android 8 的 HAL 全部起不来（作者的内核里就有这个字符串）。
