@@ -160,6 +160,19 @@ static atomic_t eoss3_is_resume = ATOMIC_INIT(false);
 static atomic_t fabric_dl_errcnt = ATOMIC_INIT(0);
 static atomic_t is_firmware_chk_error = ATOMIC_INIT(false);
 static int inline __get_INT_gpio_value(void);
+#ifndef SW_INTR1_GPIO
+/* h3000s: no dedicated irq-out GPIO; AP->S3 signaling uses the SW_INTR_1 register path. */
+int get_APtoS3_value(void)
+{
+	return 0;
+}
+
+void set_APtoS3_value(uint8_t value)
+{
+	(void)value;
+}
+#endif
+
 #ifdef SW_INTR1_GPIO
 static int inline __get_intr_1_gpio_value(void);
 static void inline __set_intr_1_gpio_value(int value);
