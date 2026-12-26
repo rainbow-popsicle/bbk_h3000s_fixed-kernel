@@ -454,6 +454,9 @@ enable CONFIG_MTK_CM36686_NEW
 # defconfig 里 CONFIG_MTK_QLSPI_EOS_S3 也被 olddefconfig 清掉。
 # 外部 DTB（inputs/boot.dtb）里 qlspi_eos_s3@0 节点仍在，irq=GPIO1、rst=GPIO40。
 # 这里把同 compatible 的 Kyocera 902KC 3.18.71 QLSPI 驱动装进内核树（默认开）。
+# MT8173 SPI host controller (spi-mt65xx): required so qlspi_eos_s3@0 gets enumerated.
+if ! grep -q "^CONFIG_SPI_MT65XX=y" .config; then echo "enable CONFIG_SPI_MT65XX (MT8173 SPI host)" >> .config; fi
+
 if [ "${QLSPI_EOS3:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_qlspi_eos3.py" ]; then
     echo "--- 安装 QuickLogic EOS S3 QLSPI 驱动（麦克风）---"
     "$PY" "$ROOT/scripts/patch_qlspi_eos3.py" . || die "QLSPI 驱动安装失败"
