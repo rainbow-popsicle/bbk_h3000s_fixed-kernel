@@ -49,6 +49,10 @@ def main() -> int:
         shutil.rmtree(dst_hdr)
     dst_hdr.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(hdr_src, dst_hdr)
+    # qleos_common.h includes <linux/sensor_micon_common.h>, which lives one
+    # directory above include/linux/ql in the Kyocera tree.
+    for extra in (src / "include" / "linux").glob("*.h"):
+        shutil.copy2(extra, ksrc / "include" / "linux" / extra.name)
 
     # qlpinctrl/qlpower are referenced unconditionally from qlspi_linux.c and
     # their headers have no config-off stubs.  Build them regardless of the
