@@ -42,7 +42,8 @@
 //#define	CHK_SPURIOUS_INTR
 
 /* Enable SW_INTR1 with GPIO instead of SW_INTR_1 REG*/
-#define	SW_INTR1_GPIO
+// h3000s: DTS has no qlspi,irq-out-gpio; use SW_INTR_1 register path instead
+//#define	SW_INTR1_GPIO
 
 /* Optimize AHB write query , write B0 03 optimization 1, if write operations are continuous*/
 #define	OPT_AHB_WR
