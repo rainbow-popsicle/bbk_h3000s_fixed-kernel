@@ -1,0 +1,31 @@
+name: build-audio-ql-wrapper
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build 32-bit audio HAL wrapper with NDK
+        run: |
+          set -eux
+          NDK="${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk-bundle}"
+          echo "NDK=$NDK"
+          ls "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep armv7a-linux-androideabi27-clang || true
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi27-clang"
+          "$CC" -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter \
+            -Wl,-soname,audio.primary.mt8173.so \
+            -o audio.primary.mt8173.so audio_ql/audio_ql_hal.c -llog -ldl -lpthread
+          file audio.primary.mt8173.so
+          sha256sum audio.primary.mt8173.so | tee audio-ql-wrapper.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio-ql-wrapper
+          path: |
+            audio.primary.mt8173.so
+            audio-ql-wrapper.sha256
