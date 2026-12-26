@@ -92,7 +92,8 @@ typedef struct {
 
 QL_Status QLMCU_Fw_Download (SLAVE_DEV_FW_LOAD_T * slave_dev_fw_load_info);
 
-#define FFE_LOADER
+/* h3000s stock has only /vendor/firmware/Shub.bin (M4), no FFE.bin. */
+/* #define FFE_LOADER */
 
 #ifdef FFE_LOADER
 #define FFE_IMAGE_HAS_HEADER_AND_SM1_SUPPORT			// define this if FFE Image has signature header in the binary as well as SM1 support (Celeris 3.2.7 onwards)
