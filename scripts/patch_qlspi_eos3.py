@@ -78,6 +78,25 @@ def main() -> int:
     else:
         print("[qlspi] drivers/input/misc/Makefile already wired")
 
+    # The MT8173 SPI host controller is required for the qlspi_eos_s3@0 child
+    # node to be enumerated.  On this kernel CONFIG_SPI_MT65XX is not set and
+    # olddefconfig kept dropping it in CI (despite ARCH_MEDIATEK=y), so wire
+    # spi-mt65xx.o in unconditionally.  The C file does not use the CONFIG_*
+    # macro at all; the Makefile hook is the only gate.
+    spi_mk = ksrc / "drivers" / "spi" / "Makefile"
+    sm = spi_mk.read_text(encoding="utf-8")
+    if "obj-y += spi-mt65xx.o" in sm:
+        print("[qlspi] drivers/spi/Makefile already forces spi-mt65xx.o")
+    else:
+        sm2, n = re.subn(
+            r"(?m)^obj-\$\(CONFIG_SPI_MT65XX\)\s*\+=\s*spi-mt65xx\.o\s*$",
+            "obj-y += spi-mt65xx.o", sm)
+        if n != 1:
+            print("[qlspi] could not find CONFIG_SPI_MT65XX Makefile hook (n=%d)" % n)
+            return 1
+        spi_mk.write_text(sm2, encoding="utf-8")
+        print("[qlspi] forced obj-y += spi-mt65xx.o (MT8173 SPI host)")
+
     # sanity: all driver sources + headers are present
     missing = []
     for n in ("qlspi.c", "qlspi_linux.c", "qlspi_linux_plat.c", "qltrace_linux.c",
