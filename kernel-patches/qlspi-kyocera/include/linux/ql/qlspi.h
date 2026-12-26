@@ -60,4 +60,10 @@ int qlspi_check_for_gpio_if_low(void);
 int qlspi_reset_dma(void);
 int read_reg_status(uint8_t reg, uint8_t *buf);
 
+
+/* Internal cross-file helpers defined in qlspi.c (used by qlspi_linux.c). */
+int shub_ahb_write(uint32_t addr, uint8_t *buf, unsigned int sz);
+int shub_ahb_read(unsigned int addr, u8 *readBuf, unsigned int size);
+int shub_ahb_read_dma(uint32_t addr, uint8_t *buf, unsigned int sz);
+void handle_shub_ahb_status(int status);
 #endif	/* __QL_SPI_H__ */
