@@ -218,10 +218,8 @@ int tlc_reg_read( unsigned int addr, u8 *readBuf, unsigned int length);
 int shub_read_dma_status(uint8_t* buf);
 
 int get_S3toAP_Value(void);
-#ifdef SW_INTR1_GPIO
 int get_APtoS3_value(void);
 void set_APtoS3_value(uint8_t value);
-#endif
 void ql_spi_any_device_init(void);
 bool ql_spi_get_micon_status(void);
 uint8_t ql_spi_get_shutdown_status(void);
