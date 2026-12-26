@@ -24,6 +24,11 @@
 
 #include "qlpinctrl.h"
 
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
+#include <linux/spi/spi.h>
+extern struct spi_device *spi_slave_dev;
+
 #define LOGE(msg, ...) pr_err("%s(%d): " msg "\n", __func__, __LINE__, ## __VA_ARGS__)
 #define LOGI(msg, ...) pr_info("%s(%d): " msg "\n", __func__, __LINE__, ## __VA_ARGS__)
 #define LOGD(msg, ...) pr_debug("%s(%d): " msg "\n", __func__, __LINE__, ## __VA_ARGS__)
@@ -70,8 +75,29 @@ int32_t qlpinctrl_select(enum qlpin_id id)
 	}
 
 	if (qlpinctrl_state[id] == NULL) {
-		LOGE("qlpinctrl_state[%d] is invalid", id);
-		return -EINVAL;
+		/* h3000s_rst_fallback: its DT only provides qlspi,rst-gpio (no pinctrl
+		 * state nodes).  Mimic Kyocera's RST_ACTIVE=output-high (release) and
+		 * RST_SUSPEND=output-low (reset) directly through the GPIO.
+		 * CS is handled by the MT8173 SPI master and power rails are fixed;
+		 * other missing optional states are no-ops for this board.
+		 */
+		if (id == QLPIN_RST_ACTIVE || id == QLPIN_RST_SUSPEND) {
+			int g = of_get_named_gpio(spi_slave_dev->dev.of_node,
+						  "qlspi,rst-gpio", 0);
+			if (g < 0) {
+				LOGE("h3000s: cannot get qlspi,rst-gpio: %d", g);
+				return g;
+			}
+			ret = gpio_direction_output(g, (id == QLPIN_RST_ACTIVE) ? 1 : 0);
+			if (ret) {
+				LOGE("h3000s: set rst gpio %d to %d failed: %d", g,
+				     (id == QLPIN_RST_ACTIVE) ? 1 : 0, ret);
+				return ret;
+			}
+			return 0;
+		}
+		/* h3000s has no such pinctrl state; treat missing optional state as OK. */
+		return 0;
 	}
 
 	mutex_lock(&qlpinctrl_mutex_lock);
