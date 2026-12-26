@@ -1,51 +1,50 @@
 /*
- * This software is contributed or developed by KYOCERA Corporation.
- * (C) 2019 KYOCERA Corporation
+ * Kyocera QLSPI sensor-hub glue.
+ *
+ * h3000s QLSPI-only port: the full Kyocera sensor_micon driver stack is not
+ * built, so these sensor-hub hooks are intentionally no-ops.  The QuickLogic
+ * QLSPI transport itself (QLSPI_Init/Read/Write/Register_Isr...) is untouched.
  */
-
-#include<linux/sensor_micon_common.h>
+#include <linux/sensor_micon_common.h>
 
 int sensor_ql_micon_probe(struct spi_device *client)
 {
-    return sensor_dev_init(client);
+	return 0;
 }
 
 int sensor_ql_micon_remove(struct spi_device *client)
 {
-    return sensor_dev_remove(client);
+	return 0;
 }
 
 int sensor_ql_micon_suspend(struct device *dev)
 {
-    return sensor_dev_suspend(dev);
+	return 0;
 }
 
 int sensor_ql_micon_resume(struct device *dev)
 {
-    return sensor_dev_resume(dev);
+	return 0;
 }
 
 void sensor_ql_micon_shutdown(struct spi_device *client)
 {
-    sensor_dev_shutdown(client);
 }
 
 void sensor_ql_micon_interrupt(uint64_t result)
 {
-    sensor_irq_proc(result);
 }
 
 void sensor_ql_micon_flush(int32_t type)
 {
-	sensor_exec_flush(type);
 }
 
 int32_t sensor_ql_micon_save_param(void)
 {
-	return sensor_dev_save_param();
+	return 0;
 }
 
 int32_t sensor_ql_micon_load_param(void)
 {
-	return sensor_dev_load_param();
+	return 0;
 }
