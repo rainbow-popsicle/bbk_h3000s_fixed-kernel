@@ -20,7 +20,7 @@ jobs:
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi27-clang"
           "$CC" -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter \
             -Wl,-soname,audio.primary.mt8173.so \
-            -o audio.primary.mt8173.so audio_ql/audio_ql_hal.c -llog -ldl -lpthread
+            -o audio.primary.mt8173.so audio_ql/audio_ql_hal.c -llog -ldl
           file audio.primary.mt8173.so
           sha256sum audio.primary.mt8173.so | tee audio-ql-wrapper.sha256
       - uses: actions/upload-artifact@v4
