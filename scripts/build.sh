@@ -449,6 +449,16 @@ enable CONFIG_IKCONFIG_PROC
 enable CONFIG_CUSTOM_KERNEL_ALSPS
 enable CONFIG_MTK_CM36686_NEW
 
+# ---- QuickLogic EOS S3 QLSPI（内置麦克风路径）----
+# 原厂 h3000s 内核带 QLSPI + ql_voice；社区维护的 lineage 树把驱动源码丢了，
+# defconfig 里 CONFIG_MTK_QLSPI_EOS_S3 也被 olddefconfig 清掉。
+# 外部 DTB（inputs/boot.dtb）里 qlspi_eos_s3@0 节点仍在，irq=GPIO1、rst=GPIO40。
+# 这里把同 compatible 的 Kyocera 902KC 3.18.71 QLSPI 驱动装进内核树（默认开）。
+if [ "${QLSPI_EOS3:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_qlspi_eos3.py" ]; then
+    echo "--- 安装 QuickLogic EOS S3 QLSPI 驱动（麦克风）---"
+    "$PY" "$ROOT/scripts/patch_qlspi_eos3.py" . || die "QLSPI 驱动安装失败"
+fi
+
 make ARCH=arm64 HOSTCC="$HOSTCC_FIX" HOSTCFLAGS="$HOSTCFLAGS_FIX" olddefconfig
 
 # 兜底是否真的落地：olddefconfig 在符号不存在/依赖不满足时会把它丢掉，
