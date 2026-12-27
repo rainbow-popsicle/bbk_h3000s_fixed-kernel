@@ -18,7 +18,7 @@
 set -euo pipefail
 
 # 脚本版本号：日志第 1 步会打印，用来确认跑的是不是最新版
-BUILD_SH_VERSION="v27-check-uncompressed"
+BUILD_SH_VERSION="v28-temp-aging-ghid"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${WORK:-$ROOT/work}"
@@ -42,6 +42,12 @@ INPUT_DTB="${INPUT_DTB:-$ROOT/inputs/boot.dtb}"
 USE_INPUT_DTB="${USE_INPUT_DTB:-1}"
 TOOLCHAIN="${TOOLCHAIN:-gcc49}"
 JOBS="${JOBS:-$(nproc)}"
+
+# ★ 内核版本里显示 GitHub ID：Linux banner 用 KBUILD_BUILD_USER/HOST，
+#   uname -r 则在下面由 CONFIG_LOCALVERSION 追加 -<GitHub ID>。
+KERNEL_GHID="${KERNEL_GHID:-rainbow-popsicle}"
+export KBUILD_BUILD_USER="$KERNEL_GHID"
+export KBUILD_BUILD_HOST="github.com/$KERNEL_GHID"
 
 # 宿主工具（conf/dtc/modpost/fixdep）必须带这些 flag：
 #   -fcommon   GCC 10+ 取消默认值，老代码的重复定义会炸
@@ -84,6 +90,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
+    patch_battery_temp_scale.py patch_vermagic_pin.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
@@ -449,6 +456,13 @@ enable CONFIG_IKCONFIG_PROC
 enable CONFIG_CUSTOM_KERNEL_ALSPS
 enable CONFIG_MTK_CM36686_NEW
 
+# ★ 原厂电池老化（OCV 差分自动学 qmax）：原厂 7.0 defconfig 是 y，
+#   社区移植的 defconfig 变成了 "is not set"，补回。
+#   原厂默认不开 LIFETIME_DATA_SUPPORT / CUSTOM_BATTERY_CYCLE_AGING_DATA，
+#   这里不强开那两项，保持与原厂一致（只有 OCV battery_aging_check 自动更新）。
+enable CONFIG_MTK_ENABLE_AGING_ALGORITHM
+enable CONFIG_SOC_BY_HW_FG
+
 # ---- QuickLogic EOS S3 QLSPI（内置麦克风路径）----
 # 原厂 h3000s 内核带 QLSPI + ql_voice；社区维护的 lineage 树把驱动源码丢了，
 # defconfig 里 CONFIG_MTK_QLSPI_EOS_S3 也被 olddefconfig 清掉。
@@ -474,6 +488,26 @@ if [ -f drivers/misc/mediatek/alsps/alsps.c ]; then
     echo "  [config] ALSPS 核心层 + cm36686 驱动已编入内核 ✓"
 fi
 
+# 原厂老化配置必须真的落地（Kconfig 定义在 drivers/power/mt81xx/Kconfig）。
+grep -q "^CONFIG_MTK_ENABLE_AGING_ALGORITHM=y" .config \
+    || die "配置里 CONFIG_MTK_ENABLE_AGING_ALGORITHM 没能打开 —— 原厂 OCV 老化不会编入"
+grep -q "^CONFIG_SOC_BY_HW_FG=y" .config \
+    || die "配置里 CONFIG_SOC_BY_HW_FG 没能打开 —— battery_aging_check 不会被调用"
+if grep -q "^CONFIG_MTK_BATTERY_LIFETIME_DATA_SUPPORT=y" .config \
+   || grep -q "^CONFIG_CUSTOM_BATTERY_CYCLE_AGING_DATA=y" .config; then
+    warn "老化相关额外 CONFIG 被打开：原厂默认只有 MTK_ENABLE_AGING_ALGORITHM=y"
+fi
+echo "  [config] 原厂 OCV 老化：CONFIG_MTK_ENABLE_AGING_ALGORITHM=y, SOC_BY_HW_FG=y ✓"
+
+# uname -r 会带 GitHub ID，但预编译 vendor .ko 的 vermagic 仍须保持原厂 release。
+if [ -n "$STOCK_VER" ]; then
+    echo "--- 固定模块 vermagic 为原厂 release（uname -r 仍带 GitHub ID）---"
+    "$PY" "$ROOT/scripts/patch_vermagic_pin.py" . "$STOCK_VER" \
+        || die "vermagic pin 补丁失败"
+else
+    warn "没有 STOCK_VER，无法固定 vermagic —— uname -r 的 GitHub ID 后缀会让预编译模块不匹配"
+fi
+
 
 # ★ 让新内核的 release 字符串和原厂一模一样。
 # 这不是洁癖：MTK 的 vendor 分区里有预编译内核模块（比如 wlan.ko），
@@ -483,7 +517,8 @@ if [ -n "$STOCK_VER" ]; then
     case "$STOCK_VER" in
         "$BASE_VER"*)
             LOCAL="${STOCK_VER#"$BASE_VER"}"
-            echo "把 CONFIG_LOCALVERSION 固定为 '$LOCAL'（对齐原厂 $STOCK_VER）"
+            LOCAL="${LOCAL}-${KERNEL_GHID}"
+            echo "把 CONFIG_LOCALVERSION 固定为 '$LOCAL'（原厂 $STOCK_VER + GitHub ID $KERNEL_GHID；vermagic 仍固定为原厂）"
             sed -i -e '/^CONFIG_LOCALVERSION=/d' -e '/^CONFIG_LOCALVERSION_AUTO=/d' .config
             printf 'CONFIG_LOCALVERSION="%s"\nCONFIG_LOCALVERSION_AUTO=n\n' "$LOCAL" >> .config
             ;;
@@ -817,6 +852,16 @@ if [ -f "$ROOT/scripts/patch_battery_ocv.py" ] && [ -f "$ROOT/scripts/ocv_data.p
     "$PY" "$ROOT/scripts/patch_battery_ocv.py" . || die "OCV 曲线补丁失败"
 else
     warn "scripts/patch_battery_ocv.py / ocv_data.py 不存在 —— 仍用 p1v1 曲线，电量会系统性偏差"
+fi
+
+# ★ 电池温度上报单位：BMT_status.temperature 是 ℃ 整数，Android power_supply
+#   的 temp 约定是 0.1℃。不乘 10 会让 healthd 把 14℃ 显示成 1.4℃。
+#   只改 BAT_TEMP 这一个对外属性，内部 gFG_temp / JEITA / 老化仍是 ℃。
+if [ -f "$ROOT/scripts/patch_battery_temp_scale.py" ]; then
+    echo "--- 修电池温度上报单位（power_supply temp = ℃×10）---"
+    "$PY" "$ROOT/scripts/patch_battery_temp_scale.py" . || die "电池温度单位补丁失败"
+else
+    warn "scripts/patch_battery_temp_scale.py 不存在 —— Android 温度仍会小 10 倍"
 fi
 
 # ★ 传感器驱动没打开（自动亮度 / 自动旋转用不了）
