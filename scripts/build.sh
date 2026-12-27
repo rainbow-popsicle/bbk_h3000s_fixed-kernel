@@ -438,7 +438,15 @@ fi
 
 # 老内核 + 新环境常见的几处坑，按需兜底开启，保证能过编译
 enable() {
-    grep -q "^$1=y" .config || echo "$1=y" >> .config
+    if grep -q "^$1=y" .config; then
+        return 0
+    fi
+    # boot.img 里抽出的 .config 末尾可能没有换行（最后一行是 CONFIG_...=y）。
+    # 直接 >> 会把新符号拼到上一行末尾而被 Kconfig 当垃圾丢掉，必须先补换行。
+    if [ -s .config ] && [ "$(tail -c 1 .config | wc -l)" -eq 0 ]; then
+        echo >> .config
+    fi
+    echo "$1=y" >> .config
 }
 enable CONFIG_IKCONFIG
 enable CONFIG_IKCONFIG_PROC
