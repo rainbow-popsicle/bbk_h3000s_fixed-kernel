@@ -90,7 +90,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
-    patch_battery_temp_scale.py patch_vermagic_pin.py \
+    patch_battery_temp_scale.py patch_battery_aging_helpers.py patch_vermagic_pin.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
@@ -870,6 +870,16 @@ if [ -f "$ROOT/scripts/patch_battery_temp_scale.py" ]; then
     "$PY" "$ROOT/scripts/patch_battery_temp_scale.py" . || die "电池温度单位补丁失败"
 else
     warn "scripts/patch_battery_temp_scale.py 不存在 —— Android 温度仍会小 10 倍"
+fi
+
+# ★ 开原厂 OCV 老化后才会编到的电池老代码：battery_aging_check() 里调用了
+#   reset_parameter_car()，但 h3000s 移植树只留调用没有定义 → 隐含声明报错。
+#   按 MTK 原版补回：HW_RESET + 清 gFG_columb。
+if [ -f "$ROOT/scripts/patch_battery_aging_helpers.py" ]; then
+    echo "--- 补回原厂 aging helper reset_parameter_car() ---"
+    "$PY" "$ROOT/scripts/patch_battery_aging_helpers.py" . || die "电池 aging helper 补丁失败"
+else
+    warn "scripts/patch_battery_aging_helpers.py 不存在 —— 启用 aging 会编译失败"
 fi
 
 # ★ 传感器驱动没打开（自动亮度 / 自动旋转用不了）
