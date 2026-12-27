@@ -2,6 +2,12 @@
 
 本轮基于远端 `main`（起点 `85563080311b`）修改，只动与电池、版本有关的文件。
 
+> **2026-12-27 21:15 后续调整（仅修改仓库，未重新编译/刷机）：**
+> GitHub ID 只保留为“构建者”（`KBUILD_BUILD_USER/HOST`，`/proc/version` 里的
+> `rainbow-popsicle@github.com/rainbow-popsicle`）；不再拼进 `CONFIG_LOCALVERSION`
+> / `uname -r`，避免名字和版本号在一起重复。下面“实机验证”是当时 boot 264 的
+> 记录（那版 uname 仍带 ID）；设备现在仍是 boot 264，未重刷。
+
 ## 根因与修改
 
 ### 1. 电池温度显示小 10 倍：power_supply 的 temp 单位是 0.1℃
@@ -50,18 +56,15 @@ static void reset_parameter_car(void)
 }
 ```
 
-### 3. 内核版本显示 GitHub ID
+### 3. 构建者显示 GitHub ID（不进入版本号）
 
 - `KERNEL_GHID` 默认 `rainbow-popsicle`
 - `export KBUILD_BUILD_USER="$KERNEL_GHID"`、`KBUILD_BUILD_HOST="github.com/$KERNEL_GHID"`
   → `/proc/version` 里出现 `rainbow-popsicle@github.com/rainbow-popsicle`
-- `CONFIG_LOCALVERSION` 在原厂后缀后追加 `-rainbow-popsicle`
-  → `uname -r` = `3.18.119+-rainbow-popsicle+`（后面那个 `+` 是内核
-  `setlocalversion` 自己补的）
-- `scripts/patch_vermagic_pin.py` 额外把 `VERMAGIC_STRING` 的 release 前缀固定回
-  原厂 `STOCK_VER`（防未来开模块时自定义 uname 后缀让预编译 .ko vermagic 不匹配）。
-  本轮最终 `.config` 里 `CONFIG_MODULES` 本来就是 `not set`（WLAN 等内建），
-  Image 中本来也不会编入 `VERMAGIC_STRING`；这个 pin 是保险性补丁。
+- `CONFIG_LOCALVERSION` 保持原厂值，**不再追加 GitHub ID**；`uname -r` 不包含名字，
+  只保留版本号
+- 之前为 uname 后缀准备的 `scripts/patch_vermagic_pin.py` 及其 `build.sh` 调用已移除
+- 本轮最终 `.config` 里 `CONFIG_MODULES` 本来就是 `not set`（WLAN 等内建）
 
 ## 提交与构建
 

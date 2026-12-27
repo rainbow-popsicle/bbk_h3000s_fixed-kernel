@@ -43,8 +43,8 @@ USE_INPUT_DTB="${USE_INPUT_DTB:-1}"
 TOOLCHAIN="${TOOLCHAIN:-gcc49}"
 JOBS="${JOBS:-$(nproc)}"
 
-# ★ 内核版本里显示 GitHub ID：Linux banner 用 KBUILD_BUILD_USER/HOST，
-#   uname -r 则在下面由 CONFIG_LOCALVERSION 追加 -<GitHub ID>。
+# ★ 只在内核“构建者”里显示 GitHub ID：Linux banner 用 KBUILD_BUILD_USER/HOST。
+#   uname -r / CONFIG_LOCALVERSION 保持原厂 release，不把名字拼进版本号。
 KERNEL_GHID="${KERNEL_GHID:-rainbow-popsicle}"
 export KBUILD_BUILD_USER="$KERNEL_GHID"
 export KBUILD_BUILD_HOST="github.com/$KERNEL_GHID"
@@ -90,7 +90,7 @@ for s in \
     patch_sensors.py \
     patch_battery_qmax.py patch_battery_soc.py patch_battery_fgadc.py \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
-    patch_battery_temp_scale.py patch_battery_aging_helpers.py patch_vermagic_pin.py \
+    patch_battery_temp_scale.py patch_battery_aging_helpers.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
     patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
@@ -507,16 +507,6 @@ if grep -q "^CONFIG_MTK_BATTERY_LIFETIME_DATA_SUPPORT=y" .config \
 fi
 echo "  [config] 原厂 OCV 老化：CONFIG_MTK_ENABLE_AGING_ALGORITHM=y, SOC_BY_HW_FG=y ✓"
 
-# uname -r 会带 GitHub ID，但预编译 vendor .ko 的 vermagic 仍须保持原厂 release。
-if [ -n "$STOCK_VER" ]; then
-    echo "--- 固定模块 vermagic 为原厂 release（uname -r 仍带 GitHub ID）---"
-    "$PY" "$ROOT/scripts/patch_vermagic_pin.py" . "$STOCK_VER" \
-        || die "vermagic pin 补丁失败"
-else
-    warn "没有 STOCK_VER，无法固定 vermagic —— uname -r 的 GitHub ID 后缀会让预编译模块不匹配"
-fi
-
-
 # ★ 让新内核的 release 字符串和原厂一模一样。
 # 这不是洁癖：MTK 的 vendor 分区里有预编译内核模块（比如 wlan.ko），
 # 加载时会比对 vermagic/`uname -r`，release 对不上就直接模块加载失败（WiFi 死、相机死）。
@@ -525,8 +515,7 @@ if [ -n "$STOCK_VER" ]; then
     case "$STOCK_VER" in
         "$BASE_VER"*)
             LOCAL="${STOCK_VER#"$BASE_VER"}"
-            LOCAL="${LOCAL}-${KERNEL_GHID}"
-            echo "把 CONFIG_LOCALVERSION 固定为 '$LOCAL'（原厂 $STOCK_VER + GitHub ID $KERNEL_GHID；vermagic 仍固定为原厂）"
+            echo "把 CONFIG_LOCALVERSION 固定为 '$LOCAL'（对齐原厂 $STOCK_VER）"
             sed -i -e '/^CONFIG_LOCALVERSION=/d' -e '/^CONFIG_LOCALVERSION_AUTO=/d' .config
             printf 'CONFIG_LOCALVERSION="%s"\nCONFIG_LOCALVERSION_AUTO=n\n' "$LOCAL" >> .config
             ;;
