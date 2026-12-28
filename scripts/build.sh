@@ -49,6 +49,12 @@ KERNEL_GHID="${KERNEL_GHID:-rainbow-popsicle}"
 export KBUILD_BUILD_USER="$KERNEL_GHID"
 export KBUILD_BUILD_HOST="github.com/$KERNEL_GHID"
 
+# 原厂 release 是 3.18.119+（STOCK_VER），我们已把 CONFIG_LOCALVERSION 设成 "+"。
+# 但 scripts/setlocalversion 在 LOCALVERSION 环境变量未定义时，会对非 tag 的 git 树
+# 自动再追加一个 "+"，结果变成 "3.18.119++"。显式定义 LOCALVERSION（空值也算定义）
+# 可关闭它的 scm "+"，让最终 UTS_RELEASE 正好等于原厂 "3.18.119+"。
+export LOCALVERSION=""
+
 # 宿主工具（conf/dtc/modpost/fixdep）必须带这些 flag：
 #   -fcommon   GCC 10+ 取消默认值，老代码的重复定义会炸
 #   -fno-PIE -no-pie  Ubuntu 新版默认 PIE，老内核宿主工具不是 PIC
