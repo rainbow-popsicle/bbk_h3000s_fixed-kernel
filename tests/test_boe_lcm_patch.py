@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""验证 patch_boe_lcm.py 能把 BOE 驱动装进 mock 内核树，且不碰 skip_teardown。"""
+"""验证 patch_boe_lcm.py 能装原厂 BOE 驱动到 mock 内核树，且不碰 skip_teardown。"""
 import os
 import shutil
 import subprocess
@@ -59,8 +59,16 @@ def main():
             ".config 选中 BOE": 'CONFIG_CUSTOM_KERNEL_LCM="nt35523_fhd_vdo_boe"' in cfg,
             "extern 已插入": "extern LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv;" in hdr,
             "注册项已插入": "&nt35523_fhd_vdo_boe_lcm_drv," in lst,
-            "驱动标记存在": "S3PRO_BOE_LCM" in drv,
-            "表文件已复制": os.path.getsize(os.path.join(lcm, "nt35523_fhd_vdo_boe", "tables.inc")) > 4000,
+              "原厂驱动已复制": len(drv) > 20000 and
+                              "LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv" in drv,
+              "双面板表在驱动里": ("lcm_init_gpio0_setting" in drv and
+                                "lcm_init_gpio1_setting" in drv),
+              "上下电与休眠回调": ("lcm_vgp_supply_enable" in drv and
+                                "lcm_suspend_setting" in drv and
+                                "lcm_resume" in drv),
+              "platform probe": ("mediatek,nt35523_fhd" in drv and
+                              "platform_driver_register" in drv),
+              "Makefile 已复制": os.path.isfile(os.path.join(lcm, "nt35523_fhd_vdo_boe", "Makefile")),
             "skip_teardown 标记未删": SKIP_MARK in skip,
         }
         ok = True

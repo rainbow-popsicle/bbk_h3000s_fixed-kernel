@@ -1,65 +1,44 @@
 /*
- * NT35523 FHD+ BOE dual-DSI LCM driver
+ * nt35523_fhd_vdo_boe dual-DSI LCM driver for EEBBK S3 Pro (H3000S)
  *
- * Reconstructed at source level by cross-checking:
- *   - Android 7.0 boot.img kernel 3.18.35 (h3000s), LCM_DRIVER
- *     "nt35523_fhd_vdo_boe" @ 0xffffffc000458000 (file 0x3d8000)
- *   - LK image lk.bin (s3pro_crack_v2.1), 109-entry init table @ file 0x50200
- *   - Xiaomi cappu-n-oss NT35523 Sharp driver (framework reference)
- *   - TV097QXM-NW0(P0) panel specification
- *
- * ANCHOR CHECK (passed):
- *   get_params @ 0x458674 stores 0x600 -> [x19,#0x18] (width)
- *                         and 0x800 -> [x19,#0x1c] (height)
- *   LCM_DRIVER slot table @ 0xe90ea8 exactly matches reversed pointers.
- *
- * TABLE CROSS-CHECK (passed):
- *   kernel 109-entry table @ file 0xe8f000
- *   sha256 8c9fa0115ec42c71fbc470441a99aa94ab6cb0d88751bce17e7f083bdadb3da7
- *   is byte-identical to LK table @ file 0x50200.
- *
- * This driver targets the BOE panel only (vendor id 1 / 109-entry table B).
+ * SPDX-License-Identifier: GPL-2.0
  */
 
 #include <linux/string.h>
+#include <linux/wait.h>
+#include <linux/platform_device.h>
 #include <linux/gpio.h>
-#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/of_gpio.h>
-#include <linux/debugfs.h>
-#include "lcm_define.h"
+#include <linux/regulator/consumer.h>
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/kernel.h>
+
 #include "lcm_drv.h"
-#include "lcm_common.h"
-#include "lcm_i2c.h"
-#include "ddp_irq.h"
-
-#define LOG_TAG "LCM"
-
-#ifdef BUILD_LK
-#define LCM_LOGI(fmt, args...) dprintf(0, "[LK/" LOG_TAG "]" fmt, ##args)
-#define LCM_LOGD(fmt, args...) dprintf(1, "[LK/" LOG_TAG "]" fmt, ##args)
-#else
-#define LCM_LOGI(fmt, args...) pr_info("[KERNEL/" LOG_TAG "]" fmt, ##args)
-#define LCM_LOGD(fmt, args...) pr_debug("[KERNEL/" LOG_TAG "]" fmt, ##args)
-#endif
 
 #define FRAME_WIDTH  (1536)
 #define FRAME_HEIGHT (2048)
 
-#define GPIO_OUT_ONE 1
-#define GPIO_OUT_ZERO 0
-
-/* REGFLAG values used by this BOE driver (NOT the 0xFE/0xFF variant). */
-#define REGFLAG_DELAY        0xFFFC
 #define REGFLAG_UDELAY       0xFFFB
+#define REGFLAG_DELAY        0xFFFC
 #define REGFLAG_END_OF_TABLE 0xFFFD
 
 static LCM_UTIL_FUNCS lcm_util = {0};
+static int lcm_vendor_id = 0;
+
+static int GPIO_LCD_ID = -1;
+static int GPIO_LCD_RST = -1;
+static int GPIO_65132_ENP = -1;
+static int GPIO_65132_ENN = -1;
+static struct regulator *lcm_vgp = NULL;
 
 #define SET_RESET_PIN(v) (lcm_util.set_reset_pin((v)))
-#define MDELAY(n) (lcm_util.mdelay(n))
-#define UDELAY(n) (lcm_util.udelay(n))
-#define dsi_set_cmdq_V2(cmd, count, ppara, force_update) \
-	lcm_util.dsi_set_cmdq_V2(cmd, count, ppara, force_update)
+#define UDELAY(n)        (lcm_util.udelay(n))
+#define MDELAY(n)        (lcm_util.mdelay(n))
+#define dsi_set_cmdq_V2(cmd, count, ppara, force_update) lcm_util.dsi_set_cmdq_V2(cmd, count, ppara, force_update)
+#define dsi_set_cmdq(pdata, queue_size, force_update)    lcm_util.dsi_set_cmdq(pdata, queue_size, force_update)
+#define read_reg_v2(cmd, buffer, buffer_size)            lcm_util.dsi_dcs_read_lcm_reg_v2(cmd, buffer, buffer_size)
 
 struct LCM_setting_table {
 	unsigned int cmd;
@@ -67,79 +46,473 @@ struct LCM_setting_table {
 	unsigned char para_list[64];
 };
 
-#include "tables.inc"
+static struct LCM_setting_table lcm_suspend_setting[] = {
+	{0x28, 0, {} },
+	{0x10, 0, {} },
+	{REGFLAG_DELAY, 120, {} },
+	{REGFLAG_END_OF_TABLE, 0x00, {} }
+};
 
-static unsigned int GPIO_LCD_RST;
-static unsigned int GPIO_LCD_ENP;
-static unsigned int GPIO_LCD_ENN;
-static unsigned int GPIO_LCD_ID;
-static int gpio_inited;
+static struct LCM_setting_table lcm_init_gpio0_setting[] = {
+	{0xff, 4, {0xaa, 0x55, 0xa5, 0x80} },
+	{0x6f, 1, {0x0b} },
+	{0xf7, 1, {0xe0} },
+	{0xff, 4, {0xaa, 0x55, 0xa5, 0x00} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x03} },
+	{0xef, 1, {0x03} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x04} },
+	{0xec, 1, {0x4c} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x00} },
+	{0xb1, 1, {0xee} },
+	{0xc0, 3, {0x03, 0x02, 0x02} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x00, 0x00} },
+	{0x62, 1, {0x00} },
+	{0x35, 1, {0x00} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x01} },
+	{0xb3, 1, {0x28} },
+	{0xb4, 1, {0x23} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x00} },
+	{0x11, 1, {0x00} },
+	{REGFLAG_DELAY, 120, {} },
+	{0x29, 1, {0x00} },
+	{REGFLAG_DELAY, 40, {} },
+	{REGFLAG_END_OF_TABLE, 0x00, {} }
+};
 
-/* Runtime probe (2026-12-09): bisect the sleep/wake failure without reflashing.
- *   bit0 (1): skip deep-sleep table in lcm_suspend()
- *   bit1 (2): skip panel power-down in lcm_suspend_power()
- *   bit2 (4): skip panel power-up in lcm_resume()
- *   bit3 (8): skip 109-entry init table in lcm_resume()
- * Default 0 = exact reversed sparse behaviour.  Node:
- *   /sys/kernel/debug/s3pro_boe_lcm/probe_mask
- */
-static u32 s3pro_boe_probe_mask;
+static struct LCM_setting_table lcm_init_gpio1_setting[] = {
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x00} },
+	{0xb1, 2, {0xe8, 0x11} },
+	{0xb2, 2, {0x25, 0x02} },
+	{0xb5, 2, {0x08, 0x00} },
+	{0xbc, 2, {0x0f, 0x00} },
+	{0xb8, 4, {0x03, 0x06, 0x00, 0x00} },
+	{0xbd, 4, {0x01, 0x90, 0x14, 0x14} },
+	{0x6f, 1, {0x01} },
+	{0xc0, 1, {0x03} },
+	{0x6f, 1, {0x02} },
+	{0xc1, 1, {0x0d} },
+	{0xd9, 3, {0x01, 0x09, 0x70} },
+	{0xc5, 3, {0x12, 0x21, 0x00} },
+	{0xbb, 2, {0x93, 0x93} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x01} },
+	{0xb3, 2, {0x3c, 0x3c} },
+	{0xb4, 2, {0x0f, 0x0f} },
+	{0xb9, 2, {0x45, 0x45} },
+	{0xba, 2, {0x14, 0x14} },
+	{0xca, 1, {0x02} },
+	{0xce, 1, {0x04} },
+	{0xc3, 2, {0x9b, 0x9b} },
+	{0xd8, 2, {0xc0, 0x03} },
+	{0xbc, 2, {0x82, 0x01} },
+	{0xbd, 2, {0x9e, 0x01} },
+	{0xc4, 2, {0x5a, 0x5a} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x02} },
+	{0xb0, 1, {0xc0} },
+	{0xd1, 16, {0x01, 0x09, 0x01, 0x0f, 0x01, 0x1f, 0x01, 0x2e, 0x01, 0x38, 0x01, 0x50, 0x01, 0x66, 0x01, 0x8c} },
+	{0xd2, 16, {0x01, 0xab, 0x01, 0xdd, 0x02, 0x07, 0x02, 0x49, 0x02, 0x82, 0x02, 0x84, 0x02, 0xba, 0x02, 0xf6} },
+	{0xd3, 16, {0x03, 0x1b, 0x03, 0x4f, 0x03, 0x70, 0x03, 0x9a, 0x03, 0xb4, 0x03, 0xc8, 0x03, 0xd6, 0x03, 0xdc} },
+	{0xd4, 4, {0x03, 0xfd, 0x03, 0xff} },
+	{0xd5, 16, {0x01, 0x3f, 0x01, 0x46, 0x01, 0x52, 0x01, 0x5d, 0x01, 0x68, 0x01, 0x7b, 0x01, 0x8c, 0x01, 0xaa} },
+	{0xd6, 16, {0x01, 0xc4, 0x01, 0xf1, 0x02, 0x16, 0x02, 0x54, 0x02, 0x8b, 0x02, 0x8c, 0x02, 0xc0, 0x02, 0xfd} },
+	{0xd7, 16, {0x03, 0x1f, 0x03, 0x53, 0x03, 0x72, 0x03, 0x9c, 0x03, 0xb6, 0x03, 0xce, 0x03, 0xd8, 0x03, 0xe0} },
+	{0xd8, 4, {0x03, 0xe6, 0x03, 0xff} },
+	{0xd9, 16, {0x00, 0x00, 0x00, 0x46, 0x00, 0x80, 0x00, 0xa6, 0x00, 0xc4, 0x00, 0xf3, 0x01, 0x16, 0x01, 0x4d} },
+	{0xdd, 16, {0x01, 0x77, 0x01, 0xb8, 0x01, 0xeb, 0x02, 0x37, 0x02, 0x76, 0x02, 0x78, 0x02, 0xb1, 0x02, 0xf1} },
+	{0xde, 16, {0x03, 0x16, 0x03, 0x4d, 0x03, 0x6d, 0x03, 0x98, 0x03, 0xb4, 0x03, 0xd0, 0x03, 0xda, 0x03, 0xde} },
+	{0xdf, 4, {0x03, 0xfc, 0x03, 0xff} },
+	{0xe0, 16, {0x01, 0x09, 0x01, 0x0f, 0x01, 0x1f, 0x01, 0x2e, 0x01, 0x38, 0x01, 0x50, 0x01, 0x66, 0x01, 0x8c} },
+	{0xe1, 16, {0x01, 0xab, 0x01, 0xdd, 0x02, 0x07, 0x02, 0x49, 0x02, 0x82, 0x02, 0x84, 0x02, 0xba, 0x02, 0xf6} },
+	{0xe2, 16, {0x03, 0x1b, 0x03, 0x4f, 0x03, 0x70, 0x03, 0x9a, 0x03, 0xb4, 0x03, 0xc8, 0x03, 0xd6, 0x03, 0xdc} },
+	{0xe3, 4, {0x03, 0xfd, 0x03, 0xff} },
+	{0xe4, 16, {0x01, 0x3f, 0x01, 0x46, 0x01, 0x52, 0x01, 0x5d, 0x01, 0x68, 0x01, 0x7b, 0x01, 0x8c, 0x01, 0xaa} },
+	{0xe5, 16, {0x01, 0xc4, 0x01, 0xf1, 0x02, 0x16, 0x02, 0x54, 0x02, 0x8b, 0x02, 0x8c, 0x02, 0xc0, 0x02, 0xfd} },
+	{0xe6, 16, {0x03, 0x1f, 0x03, 0x53, 0x03, 0x72, 0x03, 0x9c, 0x03, 0xb6, 0x03, 0xce, 0x03, 0xd8, 0x03, 0xe0} },
+	{0xe7, 4, {0x03, 0xe6, 0x03, 0xff} },
+	{0xe8, 16, {0x00, 0x00, 0x00, 0x46, 0x00, 0x80, 0x00, 0xa6, 0x00, 0xc4, 0x00, 0xf3, 0x01, 0x16, 0x01, 0x4d} },
+	{0xe9, 16, {0x01, 0x77, 0x01, 0xb8, 0x01, 0xeb, 0x02, 0x37, 0x02, 0x76, 0x02, 0x78, 0x02, 0xb1, 0x02, 0xf1} },
+	{0xea, 16, {0x03, 0x16, 0x03, 0x4d, 0x03, 0x6d, 0x03, 0x98, 0x03, 0xb4, 0x03, 0xd0, 0x03, 0xda, 0x03, 0xde} },
+	{0xeb, 4, {0x03, 0xfc, 0x03, 0xff} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x03} },
+	{0xb0, 4, {0x00, 0x00, 0x00, 0x00} },
+	{0xb1, 4, {0x00, 0x00, 0x00, 0x00} },
+	{0xb2, 7, {0x00, 0x00, 0x06, 0x04, 0x01, 0x40, 0x85} },
+	{0xb3, 7, {0x10, 0x07, 0xfc, 0x04, 0x01, 0x40, 0x80} },
+	{0xb6, 5, {0xf0, 0x08, 0x00, 0x04, 0x00} },
+	{0x6f, 1, {0x05} },
+	{0xb6, 5, {0x00, 0x00, 0x01, 0x40, 0x80} },
+	{0xba, 7, {0xc5, 0x07, 0x00, 0x04, 0x01, 0xe0, 0x80} },
+	{0xbb, 7, {0xc5, 0x07, 0x00, 0x03, 0x01, 0xe0, 0x80} },
+	{0xc0, 7, {0x00, 0x3c, 0x00, 0x00, 0x00, 0x80, 0x80} },
+	{0xc1, 7, {0x00, 0x3c, 0x00, 0x00, 0x00, 0x80, 0x80} },
+	{0xc4, 2, {0x00, 0x00} },
+	{0xef, 1, {0x41} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x04} },
+	{0xec, 1, {0x4c} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x05} },
+	{0xb0, 4, {0x13, 0x03, 0x03, 0x01} },
+	{0xb1, 2, {0x30, 0x00} },
+	{0xb2, 3, {0x02, 0x02, 0x00} },
+	{0xb3, 4, {0x82, 0x23, 0x82, 0x9d} },
+	{0xb4, 4, {0xc5, 0x75, 0x24, 0x57} },
+	{0xb5, 7, {0x00, 0xd4, 0x72, 0x11, 0x11, 0xab, 0x0a} },
+	{0xb6, 6, {0x00, 0x00, 0xd5, 0x72, 0x24, 0x56} },
+	{0xb7, 4, {0x5c, 0xdc, 0x5c, 0x5c} },
+	{0xb9, 5, {0x0c, 0x00, 0x00, 0x01, 0x00} },
+	{0xc0, 5, {0x75, 0x11, 0x11, 0x54, 0x05} },
+	{0xc6, 4, {0x00, 0x00, 0x00, 0x00} },
+	{0xd0, 5, {0x00, 0x48, 0x08, 0x00, 0x00} },
+	{0xd1, 5, {0x00, 0x48, 0x09, 0x00, 0x00} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x06} },
+	{0xb0, 5, {0x02, 0x32, 0x32, 0x08, 0x2f} },
+	{0xb1, 5, {0x2e, 0x15, 0x14, 0x13, 0x12} },
+	{0xb2, 5, {0x11, 0x10, 0x00, 0x3d, 0x3d} },
+	{0xb3, 5, {0x3d, 0x3d, 0x3d, 0x3d, 0x3d} },
+	{0xb4, 2, {0x3d, 0x32} },
+	{0xb5, 5, {0x03, 0x32, 0x32, 0x09, 0x2f} },
+	{0xb6, 5, {0x2e, 0x1b, 0x1a, 0x19, 0x18} },
+	{0xb7, 5, {0x17, 0x16, 0x01, 0x3d, 0x3d} },
+	{0xb8, 5, {0x3d, 0x3d, 0x3d, 0x3d, 0x3d} },
+	{0xb9, 2, {0x3d, 0x32} },
+	{0xc0, 5, {0x01, 0x32, 0x32, 0x09, 0x2f} },
+	{0xc1, 5, {0x2e, 0x1a, 0x1b, 0x16, 0x17} },
+	{0xc2, 5, {0x18, 0x19, 0x03, 0x3d, 0x3d} },
+	{0xc3, 5, {0x3d, 0x3d, 0x3d, 0x3d, 0x3d} },
+	{0xc4, 2, {0x3d, 0x3d} },
+	{0xc5, 5, {0x00, 0x32, 0x32, 0x08, 0x2f} },
+	{0xc6, 5, {0x2e, 0x14, 0x15, 0x10, 0x11} },
+	{0xc7, 5, {0x12, 0x13, 0x02, 0x3d, 0x3d} },
+	{0xc8, 5, {0x3d, 0x3d, 0x3d, 0x3d, 0x3d} },
+	{0xc9, 2, {0x3d, 0x3d} },
+	{0xf0, 5, {0x55, 0xaa, 0x52, 0x08, 0x00} },
+	{0x11, 1, {0x00} },
+	{REGFLAG_DELAY, 120, {} },
+	{0x29, 1, {0x00} },
+	{REGFLAG_DELAY, 40, {} },
+	{REGFLAG_END_OF_TABLE, 0x00, {} }
+};
 
-static void lcm_set_gpio_output(unsigned int gpio, unsigned int value)
+static struct LCM_setting_table lcm_init_flag1_setting[] = {
+	{0xb0, 1, {0x05} },
+	{0xb1, 1, {0x20} },
+	{0xb0, 1, {0x00} },
+	{0xb2, 1, {0x02} },
+	{0xb3, 1, {0xf1} },
+	{0xb4, 1, {0x00} },
+	{0xb6, 1, {0x80} },
+	{0xba, 1, {0x43} },
+	{0xbe, 1, {0x33} },
+	{0xbf, 1, {0x1a} },
+	{0xcb, 1, {0x11} },
+	{0xcd, 1, {0x11} },
+	{0xb0, 1, {0x01} },
+	{0xc0, 1, {0x0e} },
+	{0xc1, 1, {0x00} },
+	{0xc2, 1, {0x09} },
+	{0xc3, 1, {0x0b} },
+	{0xc4, 1, {0x05} },
+	{0xc5, 1, {0x07} },
+	{0xc6, 1, {0x00} },
+	{0xc7, 1, {0x00} },
+	{0xc8, 1, {0x00} },
+	{0xcb, 1, {0x0d} },
+	{0xd3, 1, {0x25} },
+	{0xd4, 1, {0x01} },
+	{0xd5, 1, {0x03} },
+	{0xd6, 1, {0x0e} },
+	{0xd7, 1, {0x00} },
+	{0xd8, 1, {0x0a} },
+	{0xd9, 1, {0x0c} },
+	{0xda, 1, {0x06} },
+	{0xdb, 1, {0x08} },
+	{0xdc, 1, {0x00} },
+	{0xdd, 1, {0x00} },
+	{0xde, 1, {0x00} },
+	{0xe1, 1, {0x0d} },
+	{0xe9, 1, {0x25} },
+	{0xea, 1, {0x02} },
+	{0xeb, 1, {0x04} },
+	{0xec, 1, {0xc0} },
+	{0xb0, 1, {0x02} },
+	{0xc0, 1, {0x00} },
+	{0xc1, 1, {0x06} },
+	{0xc2, 1, {0x16} },
+	{0xc3, 1, {0x1c} },
+	{0xc4, 1, {0x2b} },
+	{0xc5, 1, {0x20} },
+	{0xc6, 1, {0x20} },
+	{0xc7, 1, {0x22} },
+	{0xc8, 1, {0x26} },
+	{0xc9, 1, {0x20} },
+	{0xca, 1, {0x26} },
+	{0xcb, 1, {0x24} },
+	{0xcc, 1, {0x2c} },
+	{0xcd, 1, {0x2a} },
+	{0xce, 1, {0x32} },
+	{0xcf, 1, {0x31} },
+	{0xd0, 1, {0x35} },
+	{0xd1, 1, {0x35} },
+	{0xd2, 1, {0x33} },
+	{0xd3, 1, {0x33} },
+	{0xd4, 1, {0x18} },
+	{0xd5, 1, {0x1f} },
+	{0xd6, 1, {0x00} },
+	{0xd7, 1, {0x06} },
+	{0xd8, 1, {0x16} },
+	{0xd9, 1, {0x1c} },
+	{0xda, 1, {0x2b} },
+	{0xdb, 1, {0x20} },
+	{0xdc, 1, {0x20} },
+	{0xdd, 1, {0x22} },
+	{0xde, 1, {0x26} },
+	{0xdf, 1, {0x20} },
+	{0xe0, 1, {0x26} },
+	{0xe1, 1, {0x24} },
+	{0xe2, 1, {0x2c} },
+	{0xe3, 1, {0x2a} },
+	{0xe4, 1, {0x32} },
+	{0xe5, 1, {0x31} },
+	{0xe6, 1, {0x35} },
+	{0xe7, 1, {0x35} },
+	{0xe8, 1, {0x33} },
+	{0xe9, 1, {0x33} },
+	{0xea, 1, {0x18} },
+	{0xeb, 1, {0x1f} },
+	{0xb0, 1, {0x03} },
+	{0xc8, 1, {0x09} },
+	{0xc9, 1, {0x07} },
+	{0xca, 1, {0x41} },
+	{0xd4, 1, {0x84} },
+	{0xd5, 1, {0x04} },
+	{0xc5, 1, {0x15} },
+	{0xde, 1, {0x15} },
+	{0xb0, 1, {0x06} },
+	{0xb8, 1, {0xa5} },
+	{0xc0, 1, {0xa5} },
+	{0xd5, 1, {0x3f} },
+	{0xb0, 1, {0x00} },
+	{0xb6, 1, {0x83} },
+	{0xb0, 1, {0x07} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x01} },
+	{0xb4, 1, {0x0a} },
+	{0xb5, 1, {0x16} },
+	{0xb6, 1, {0x24} },
+	{0xb7, 1, {0x40} },
+	{0xb8, 1, {0x60} },
+	{0xb9, 1, {0xa3} },
+	{0xba, 1, {0xe3} },
+	{0xbb, 1, {0x57} },
+	{0xbc, 1, {0xd4} },
+	{0xbd, 1, {0xd8} },
+	{0xbe, 1, {0x54} },
+	{0xbf, 1, {0xce} },
+	{0xc0, 1, {0x0c} },
+	{0xc1, 1, {0x4a} },
+	{0xc2, 1, {0x68} },
+	{0xc3, 1, {0x89} },
+	{0xc4, 1, {0x97} },
+	{0xc5, 1, {0xa5} },
+	{0xc6, 1, {0xb4} },
+	{0xc7, 1, {0xbc} },
+	{0xc8, 1, {0xc0} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6b} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0xb0, 1, {0x08} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x03} },
+	{0xb4, 1, {0x0b} },
+	{0xb5, 1, {0x18} },
+	{0xb6, 1, {0x25} },
+	{0xb7, 1, {0x43} },
+	{0xb8, 1, {0x64} },
+	{0xb9, 1, {0xa8} },
+	{0xba, 1, {0xe9} },
+	{0xbb, 1, {0x63} },
+	{0xbc, 1, {0xe0} },
+	{0xbd, 1, {0xe4} },
+	{0xbe, 1, {0x63} },
+	{0xbf, 1, {0xdc} },
+	{0xc0, 1, {0x1c} },
+	{0xc1, 1, {0x57} },
+	{0xc2, 1, {0x78} },
+	{0xc3, 1, {0x96} },
+	{0xc4, 1, {0xa4} },
+	{0xc5, 1, {0xb2} },
+	{0xc6, 1, {0xc1} },
+	{0xc7, 1, {0xca} },
+	{0xc8, 1, {0xd0} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6b} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0xb0, 1, {0x09} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x04} },
+	{0xb4, 1, {0x0c} },
+	{0xb5, 1, {0x19} },
+	{0xb6, 1, {0x28} },
+	{0xb7, 1, {0x47} },
+	{0xb8, 1, {0x6a} },
+	{0xb9, 1, {0xb2} },
+	{0xba, 1, {0xf3} },
+	{0xbb, 1, {0x77} },
+	{0xbc, 1, {0xf8} },
+	{0xbd, 1, {0xfc} },
+	{0xbe, 1, {0x81} },
+	{0xbf, 1, {0x02} },
+	{0xc0, 1, {0x43} },
+	{0xc1, 1, {0x83} },
+	{0xc2, 1, {0xa0} },
+	{0xc3, 1, {0xbd} },
+	{0xc4, 1, {0xcf} },
+	{0xc5, 1, {0xe0} },
+	{0xc6, 1, {0xef} },
+	{0xc7, 1, {0xf8} },
+	{0xc8, 1, {0xfc} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6f} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0xb0, 1, {0x0a} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x01} },
+	{0xb4, 1, {0x0a} },
+	{0xb5, 1, {0x16} },
+	{0xb6, 1, {0x24} },
+	{0xb7, 1, {0x40} },
+	{0xb8, 1, {0x60} },
+	{0xb9, 1, {0xa3} },
+	{0xba, 1, {0xe3} },
+	{0xbb, 1, {0x57} },
+	{0xbc, 1, {0xd4} },
+	{0xbd, 1, {0xd8} },
+	{0xbe, 1, {0x54} },
+	{0xbf, 1, {0xce} },
+	{0xc0, 1, {0x0c} },
+	{0xc1, 1, {0x4a} },
+	{0xc2, 1, {0x68} },
+	{0xc3, 1, {0x89} },
+	{0xc4, 1, {0x97} },
+	{0xc5, 1, {0xa5} },
+	{0xc6, 1, {0xb4} },
+	{0xc7, 1, {0xbc} },
+	{0xc8, 1, {0xc0} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6b} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0xb0, 1, {0x0b} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x03} },
+	{0xb4, 1, {0x0b} },
+	{0xb5, 1, {0x18} },
+	{0xb6, 1, {0x25} },
+	{0xb7, 1, {0x43} },
+	{0xb8, 1, {0x64} },
+	{0xb9, 1, {0xa8} },
+	{0xba, 1, {0xe9} },
+	{0xbb, 1, {0x63} },
+	{0xbc, 1, {0xe0} },
+	{0xbd, 1, {0xe4} },
+	{0xbe, 1, {0x63} },
+	{0xbf, 1, {0xdc} },
+	{0xc0, 1, {0x1c} },
+	{0xc1, 1, {0x57} },
+	{0xc2, 1, {0x78} },
+	{0xc3, 1, {0x96} },
+	{0xc4, 1, {0xa4} },
+	{0xc5, 1, {0xb2} },
+	{0xc6, 1, {0xc1} },
+	{0xc7, 1, {0xca} },
+	{0xc8, 1, {0xd0} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6b} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0xb0, 1, {0x0c} },
+	{0xb1, 1, {0x00} },
+	{0xb2, 1, {0x00} },
+	{0xb3, 1, {0x04} },
+	{0xb4, 1, {0x0c} },
+	{0xb5, 1, {0x19} },
+	{0xb6, 1, {0x28} },
+	{0xb7, 1, {0x47} },
+	{0xb8, 1, {0x6a} },
+	{0xb9, 1, {0xb2} },
+	{0xba, 1, {0xf3} },
+	{0xbb, 1, {0x77} },
+	{0xbc, 1, {0xf8} },
+	{0xbd, 1, {0xfc} },
+	{0xbe, 1, {0x81} },
+	{0xbf, 1, {0x02} },
+	{0xc0, 1, {0x43} },
+	{0xc1, 1, {0x83} },
+	{0xc2, 1, {0xa0} },
+	{0xc3, 1, {0xbd} },
+	{0xc4, 1, {0xcf} },
+	{0xc5, 1, {0xe0} },
+	{0xc6, 1, {0xef} },
+	{0xc7, 1, {0xf8} },
+	{0xc8, 1, {0xfc} },
+	{0xc9, 1, {0x00} },
+	{0xca, 1, {0x00} },
+	{0xcb, 1, {0x05} },
+	{0xcc, 1, {0x6f} },
+	{0xcd, 1, {0xff} },
+	{0xce, 1, {0xff} },
+	{0x11, 0, {} },
+	{0x11, 1, {0x00} },
+	{REGFLAG_DELAY, 120, {} },
+	{0x29, 1, {0x00} },
+	{REGFLAG_DELAY, 40, {} },
+	{REGFLAG_END_OF_TABLE, 0x00, {} }
+};
+
+static void lcm_set_gpio_output(int gpio, int output)
 {
-	if (!gpio_is_valid(gpio))
-		return;
-	gpio_direction_output(gpio, value);
-	gpio_set_value(gpio, value);
+	if (gpio >= 0) {
+		gpio_direction_output(gpio, output ? 1 : 0);
+		gpio_set_value(gpio, output ? 1 : 0);
+	}
 }
 
-static void lcm_get_gpio_infor(void)
+static int lcm_get_vendor_id(void)
 {
-	struct device_node *node;
-
-	if (gpio_inited)
-		return;
-
-	node = of_find_compatible_node(NULL, NULL, "mediatek,mt8173-lcm");
-	if (!node) {
-		LCM_LOGI("%s: no mediatek,mt8173-lcm node\n", __func__);
-		gpio_inited = 1;
-		return;
+	char *p;
+	if (!saved_command_line)
+		return 0;
+	p = strstr(saved_command_line, "lcm_vendor_id=");
+	if (p) {
+		int id = p[14] - '0';
+		pr_info("nt35523_fhd_vdo_boe lcm_vendor_id = %d\n", id);
+		return id;
 	}
-
-	GPIO_LCD_ID  = of_get_named_gpio(node, "gpio_lcd_id", 0);
-	GPIO_LCD_RST = of_get_named_gpio(node, "gpio_lcd_rst", 0);
-	GPIO_LCD_ENP = of_get_named_gpio(node, "gpio_lcd_enp", 0);
-	GPIO_LCD_ENN = of_get_named_gpio(node, "gpio_lcd_enn", 0);
-
-	gpio_request(GPIO_LCD_ID, "GPIO_LCD_ID");
-	gpio_request(GPIO_LCD_RST, "GPIO_LCD_RST");
-	gpio_request(GPIO_LCD_ENP, "GPIO_65132_ENP");
-	gpio_request(GPIO_LCD_ENN, "GPIO_65132_ENN");
-
-	LCM_LOGI("%s: id=%d rst=%d enp=%d enn=%d\n", __func__,
-		 GPIO_LCD_ID, GPIO_LCD_RST, GPIO_LCD_ENP, GPIO_LCD_ENN);
-	gpio_inited = 1;
-
-	{
-		struct dentry *d = debugfs_create_dir("s3pro_boe_lcm", NULL);
-
-		if (!IS_ERR_OR_NULL(d))
-			debugfs_create_u32("probe_mask", 0644, d,
-					   &s3pro_boe_probe_mask);
-	}
-	LCM_LOGI("[S3PRO_BOE_LCM] probe_mask=0x%x, /sys/kernel/debug/s3pro_boe_lcm/probe_mask\n",
-		 s3pro_boe_probe_mask);
+	pr_err("failed to get lcm_vendor_id from cmd line\n");
+	return 0;
 }
 
-static void push_table(struct LCM_setting_table *table, unsigned int count,
-		       unsigned char force_update)
+static void push_table(struct LCM_setting_table *table, unsigned int count, unsigned char force_update)
 {
 	unsigned int i;
-
 	for (i = 0; i < count; i++) {
 		unsigned int cmd = table[i].cmd;
-
 		switch (cmd) {
 		case REGFLAG_DELAY:
 			MDELAY(table[i].count);
@@ -148,10 +521,9 @@ static void push_table(struct LCM_setting_table *table, unsigned int count,
 			UDELAY(table[i].count);
 			break;
 		case REGFLAG_END_OF_TABLE:
-			return;
+			break;
 		default:
-			dsi_set_cmdq_V2(cmd, table[i].count,
-					table[i].para_list, force_update);
+			dsi_set_cmdq_V2(cmd, table[i].count, table[i].para_list, force_update);
 			break;
 		}
 	}
@@ -165,224 +537,244 @@ static void lcm_set_util_funcs(const LCM_UTIL_FUNCS *util)
 static void lcm_get_params(LCM_PARAMS *params)
 {
 	memset(params, 0, sizeof(LCM_PARAMS));
-
 	params->type = LCM_TYPE_DSI;
 	params->width = FRAME_WIDTH;
 	params->height = FRAME_HEIGHT;
+
 	params->lcm_if = LCM_INTERFACE_DSI_DUAL;
 	params->lcm_cmd_if = LCM_INTERFACE_DSI_DUAL;
 
 	params->dsi.mode = BURST_VDO_MODE;
 	params->dsi.LANE_NUM = LCM_FOUR_LANE;
-	params->dsi.data_format.color_order = LCM_COLOR_ORDER_RGB;
-	params->dsi.data_format.trans_seq = LCM_DSI_TRANS_SEQ_MSB_FIRST;
-	params->dsi.data_format.padding = LCM_DSI_PADDING_ON_LSB;
 	params->dsi.data_format.format = LCM_DSI_FORMAT_RGB888;
-	params->dsi.packet_size = 256;
 	params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
+	params->dsi.packet_size = 256;
 
-	/* Exact BOE branch of the reversed 3.18.35 driver (get_params @
-	 * 0x4587d0), verified against the panel spec:
-	 *   HSA=4 / HBP=200 / HFP=200  -> H total 1940 @ 1536 active (spec 1940)
-	 *   PLL_CLOCK=500 -> 1000 Mbps/lane.
-	 * Do NOT substitute the cappu Sharp values: its HBP/HFP=55 contradict
-	 * the NW0 spec and were never measured on this board.
-	 */
-	params->dsi.vertical_sync_active = 2;
-	params->dsi.vertical_backporch = 40;
-	params->dsi.vertical_frontporch = 40;
-	params->dsi.vertical_active_line = FRAME_HEIGHT;
-	params->dsi.horizontal_sync_active = 4;
-	params->dsi.horizontal_backporch = 200;
-	params->dsi.horizontal_frontporch = 200;
-	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
-
+	lcm_vendor_id = lcm_get_vendor_id();
 	params->dsi.ssc_disable = 1;
-	params->dsi.cont_clock = 0;
-	params->dsi.PLL_CLOCK = 500;
-	params->dsi.HS_TRAIL = 1;
-	params->dsi.CLK_TRAIL = 1;
+	params->dsi.esd_check_enable = 1;
+	params->dsi.customization_esd_check_enable = 1;
+	params->dsi.noncont_clock = 1;
 	params->dsi.clk_lp_per_line_enable = 1;
 	params->dsi.ufoe_enable = 1;
 	params->dsi.ufoe_params.lr_mode_en = 1;
 
-	/* Keep the panel alive across ESD / power cycles. */
-	/* S3PRO_ROOTCAKE: 关掉面板 ESD 自检。
-	 * 实测：video mode 下 DCS 回读短路，ESD 线程误判面板异常，
-	 * 反复 esd_recovery（ddp_dsi_stop→start）把已点亮的显示打回黑屏
-	 * （mutex0_en/dsi_start 被 stop 清 0）。作者内核 esd_recovery=0。
-	 * 关掉这个坏掉的检测机制，切断 recovery 死循环。 */
-	params->dsi.esd_check_enable = 0;
-	params->dsi.customization_esd_check_enable = 0;
-	params->dsi.lcm_esd_check_table[0].cmd = 0xB7;
-	params->dsi.lcm_esd_check_table[0].count = 1;
-	params->dsi.lcm_esd_check_table[0].para_list[0] = 0x00;
-	params->dsi.lcm_esd_check_table[1].cmd = 0x0A;
-	params->dsi.lcm_esd_check_table[1].count = 1;
-	params->dsi.lcm_esd_check_table[1].para_list[0] = 0x9C;
-}
+	params->dsi.vertical_active_line = FRAME_HEIGHT;
+	params->dsi.horizontal_active_pixel = FRAME_WIDTH;
+	params->dsi.vertical_sync_active = 2;
 
-static void lcm_init(void)
-{
-	/* Reversed 3.18.35 driver: init() selects the panel table by ID and
-	 * pushes it.  BOE == ID 1 == the 109-entry table. */
-	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
-		 s3pro_boe_probe_mask);
-	lcm_get_gpio_infor();
-	if (!(s3pro_boe_probe_mask & 8))
-		push_table(lcm_initialization_setting,
-			   sizeof(lcm_initialization_setting) /
-			   sizeof(struct LCM_setting_table), 1);
-}
-
-static void lcm_suspend(void)
-{
-	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
-		 s3pro_boe_probe_mask);
-	if (s3pro_boe_probe_mask & 1) {
-		LCM_LOGI("[S3PRO_BOE_LCM] suspend table SKIPPED by probe\n");
-		return;
-	}
-	push_table(lcm_deep_sleep_mode_in_setting,
-		   sizeof(lcm_deep_sleep_mode_in_setting) / sizeof(struct LCM_setting_table), 1);
-}
-
-static void lcm_resume(void)
-{
-	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
-		 s3pro_boe_probe_mask);
-	lcm_get_gpio_infor();
-
-	if (s3pro_boe_probe_mask & 4) {
-		LCM_LOGI("[S3PRO_BOE_LCM] resume power/reset SKIPPED by probe\n");
+	if (lcm_vendor_id) {
+		params->dsi.vertical_backporch = 12;
+		params->dsi.vertical_frontporch = 20;
+		params->dsi.horizontal_sync_active = 24;
+		params->dsi.horizontal_backporch = 80;
+		params->dsi.horizontal_frontporch = 80;
+		params->dsi.PLL_CLOCK = 425;
+		params->dsi.lcm_esd_check_table[0].cmd = 0x0a;
+		params->dsi.lcm_esd_check_table[0].count = 1;
+		params->dsi.lcm_esd_check_table[0].para_list[0] = 0x14;
 	} else {
-		/* 1V8 / VSP share one pin on this board (ENP). */
-		lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
-		MDELAY(2);
-		lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ONE);
-		MDELAY(15);
-
-		/* Reset: high -> low -> high (matches reversed 0x458420). */
-		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
-		MDELAY(5);
-		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ZERO);
-		MDELAY(2);
-		lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ONE);
-		MDELAY(15);
+		params->dsi.vertical_backporch = 40;
+		params->dsi.vertical_frontporch = 40;
+		params->dsi.horizontal_sync_active = 4;
+		params->dsi.horizontal_backporch = 200;
+		params->dsi.horizontal_frontporch = 200;
+		params->dsi.PLL_CLOCK = 500;
+		params->dsi.lcm_esd_check_table[0].cmd = 0xb7;
+		params->dsi.lcm_esd_check_table[0].count = 1;
+		params->dsi.lcm_esd_check_table[0].para_list[0] = 0x00;
+		params->dsi.lcm_esd_check_table[1].cmd = 0x0a;
+		params->dsi.lcm_esd_check_table[1].count = 1;
+		params->dsi.lcm_esd_check_table[1].para_list[0] = 0x9c;
 	}
-	LCM_LOGI("[S3PRO_BOE_LCM] resume power done\n");
+}
 
-	if (s3pro_boe_probe_mask & 8) {
-		LCM_LOGI("[S3PRO_BOE_LCM] resume table SKIPPED by probe\n");
-		return;
-	}
-	push_table(lcm_initialization_setting,
-		   sizeof(lcm_initialization_setting) / sizeof(struct LCM_setting_table), 1);
-	LCM_LOGI("[S3PRO_BOE_LCM] resume table done\n");
+int lcm_vgp_supply_enable(void)
+{
+	int ret;
+	if (!lcm_vgp)
+		return 0;
+	if (regulator_is_enabled(lcm_vgp))
+		return 0;
+	ret = regulator_enable(lcm_vgp);
+	if (!ret)
+		pr_info("LCM: lcm_vgp_supply_enable pass\n");
+	else
+		pr_err("LCM: lcm failed to enable lcm_vgp: %d\n", ret);
+	return ret;
+}
+
+int lcm_vgp_supply_disable(void)
+{
+	int ret = 0;
+	if (!lcm_vgp)
+		return 0;
+	ret = regulator_disable(lcm_vgp);
+	return ret;
 }
 
 static void lcm_init_power(void)
 {
-	lcm_get_gpio_infor();
-	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ONE);
-	MDELAY(20);
+	pr_info("[KERNEL/LCM] lcm_init_power\n");
 }
 
 static void lcm_resume_power(void)
 {
-	lcm_init_power();
+	pr_info("[KERNEL/LCM] lcm_resume_power\n");
+	lcm_vgp_supply_enable();
+	MDELAY(20);
 }
 
 static void lcm_suspend_power(void)
 {
-	LCM_LOGI("[S3PRO_BOE_LCM] %s enter (mask=0x%x)\n", __func__,
-		 s3pro_boe_probe_mask);
-	lcm_get_gpio_infor();
-	if (s3pro_boe_probe_mask & 2) {
-		LCM_LOGI("[S3PRO_BOE_LCM] suspend power-down SKIPPED by probe\n");
+	pr_info("[KERNEL/LCM] lcm_suspend_power\n");
+	lcm_set_gpio_output(GPIO_65132_ENN, 0);
+	MDELAY(2);
+	lcm_set_gpio_output(GPIO_65132_ENP, 0);
+	MDELAY(5);
+	lcm_vgp_supply_disable();
+	lcm_set_gpio_output(GPIO_LCD_RST, 0);
+	MDELAY(5);
+}
+
+static void lcm_init(void)
+{
+	int id;
+	pr_info("[Kernel/LCM] nt35523 lcm_init() id = %d enter\n", lcm_vendor_id);
+	if (lcm_vendor_id == 1) {
+		push_table(lcm_init_flag1_setting, ARRAY_SIZE(lcm_init_flag1_setting), 1);
 		return;
 	}
-	lcm_set_gpio_output(GPIO_LCD_ENN, GPIO_OUT_ZERO);
+	id = (GPIO_LCD_ID >= 0) ? (gpio_direction_input(GPIO_LCD_ID), gpio_get_value(GPIO_LCD_ID)) : 0;
+	pr_info("[KERNEL/LCM] lcd_id val = %d\n", id);
+	if (id == 0)
+		push_table(lcm_init_gpio0_setting, ARRAY_SIZE(lcm_init_gpio0_setting), 1);
+	else if (id == 1)
+		push_table(lcm_init_gpio1_setting, ARRAY_SIZE(lcm_init_gpio1_setting), 1);
+	else
+		pr_err("[KERNEL/LCM] get lcm manufactor id error %d\n", id);
+}
+
+static void lcm_suspend(void)
+{
+	pr_info("[Kernel/LCM] lcm_suspend() enter\n");
+	push_table(lcm_suspend_setting, ARRAY_SIZE(lcm_suspend_setting), 1);
+}
+
+static void lcm_resume(void)
+{
+	pr_info("[Kernel/LCM] lcm_resume() enter rst=%d enp=%d enn=%d\n",
+		GPIO_LCD_RST, GPIO_65132_ENP, GPIO_65132_ENN);
+	lcm_set_gpio_output(GPIO_65132_ENP, 1);
 	MDELAY(2);
-	lcm_set_gpio_output(GPIO_LCD_ENP, GPIO_OUT_ZERO);
+	lcm_set_gpio_output(GPIO_65132_ENN, 1);
+	MDELAY(15);
+	lcm_set_gpio_output(GPIO_LCD_RST, 1);
 	MDELAY(5);
-	lcm_set_gpio_output(GPIO_LCD_RST, GPIO_OUT_ZERO);
-	MDELAY(5);
+	lcm_set_gpio_output(GPIO_LCD_RST, 0);
+	MDELAY(2);
+	lcm_set_gpio_output(GPIO_LCD_RST, 1);
+	MDELAY(15);
+	lcm_init();
 }
 
-/* S3PRO_BOE_PANEL_OFF: 只切 panel display off/on，不动 DSI/供电/reset。
- * display off = 0x28；display on = 0x29（不发送 sleep-in 0x10）。
- * 供 skip 管线在 trigger loop 已停时做低功耗实验；正常 suspend 不调用。 */
-static struct LCM_setting_table lcm_s3pro_display_off_setting[] = {
-	{0x28, 0, {}},
-	{REGFLAG_DELAY, 20, {}},
-	{REGFLAG_END_OF_TABLE, 0x00, {}},
-};
-
-static struct LCM_setting_table lcm_s3pro_display_on_setting[] = {
-	{0x29, 0, {}},
-	{REGFLAG_DELAY, 40, {}},
-	{REGFLAG_END_OF_TABLE, 0x00, {}},
-};
-
-void s3pro_boe_display_off(void)
+static void lcm_update(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
 {
-	LCM_LOGI("[S3PRO_BOE_PANEL_OFF] display off 0x28 (DSI/power kept)\n");
-	push_table(lcm_s3pro_display_off_setting,
-		   sizeof(lcm_s3pro_display_off_setting) /
-		   sizeof(struct LCM_setting_table), 1);
 }
 
-void s3pro_boe_display_on(void)
+static void lcm_set_backlight(unsigned int level)
 {
-	LCM_LOGI("[S3PRO_BOE_PANEL_OFF] display on 0x29\n");
-	push_table(lcm_s3pro_display_on_setting,
-		   sizeof(lcm_s3pro_display_on_setting) /
-		   sizeof(struct LCM_setting_table), 1);
-}
-
-/* S3PRO_BOE_PANEL_SLEEP: sleep-in 0x10，唤醒时 sleep-out 0x11 + 0x29。
- * 仍不碰 DSI/供电/reset。供实验2在 stop_loop 的路径里使用。 */
-static struct LCM_setting_table lcm_s3pro_deep_sleep_in_setting[] = {
-	{0x28, 0, {}},
-	{0x10, 0, {}},
-	{REGFLAG_DELAY, 120, {}},
-	{REGFLAG_END_OF_TABLE, 0x00, {}},
-};
-
-static struct LCM_setting_table lcm_s3pro_wake_from_deep_setting[] = {
-	{0x11, 1, {0x00}},
-	{REGFLAG_DELAY, 120, {}},
-	{0x29, 1, {0x00}},
-	{REGFLAG_DELAY, 40, {}},
-	{REGFLAG_END_OF_TABLE, 0x00, {}},
-};
-
-void s3pro_boe_panel_deep_sleep(void)
-{
-	LCM_LOGI("[S3PRO_BOE_PANEL_SLEEP] sleep-in 0x28 + 0x10 (DSI/power kept)\n");
-	push_table(lcm_s3pro_deep_sleep_in_setting,
-		   sizeof(lcm_s3pro_deep_sleep_in_setting) /
-		   sizeof(struct LCM_setting_table), 1);
-}
-
-void s3pro_boe_panel_wake(void)
-{
-	LCM_LOGI("[S3PRO_BOE_PANEL_SLEEP] sleep-out 0x11 + display-on 0x29\n");
-	push_table(lcm_s3pro_wake_from_deep_setting,
-		   sizeof(lcm_s3pro_wake_from_deep_setting) /
-		   sizeof(struct LCM_setting_table), 1);
 }
 
 static unsigned int lcm_compare_id(void)
 {
-	/*
-	 * Dedicated BOE driver: do not reject the panel on a misread ID.
-	 * The reversed driver only used the ID to select one of several tables;
-	 * here the BOE table is compiled in unconditionally.
-	 */
+	unsigned char buffer[2] = {0};
+	unsigned int data_array[1];
+
+	SET_RESET_PIN(1);
+	MDELAY(2);
+	SET_RESET_PIN(0);
+	MDELAY(5);
+	SET_RESET_PIN(1);
+	MDELAY(10);
+
+	data_array[0] = 0x00023700;
+	dsi_set_cmdq(data_array, 1, 1);
+	read_reg_v2(0xa1, buffer, 2);
+	pr_info("[KERNEL/LCM] lcm_id = 0x%x, 0x%x\n", buffer[0], buffer[1]);
+	lcm_vendor_id = (buffer[0] == 0x11) ? 1 : 0;
 	return 1;
 }
+
+static int lcm_probe(struct platform_device *pdev)
+{
+	struct device_node *np = pdev->dev.of_node;
+	int ret;
+
+	lcm_vgp = devm_regulator_get(&pdev->dev, "reg-lcm-1v8");
+	if (IS_ERR(lcm_vgp)) {
+		ret = PTR_ERR(lcm_vgp);
+		lcm_vgp = NULL;
+		if (ret == -EPROBE_DEFER) {
+			pr_info("LCM: reg-lcm-1v8 not ready, deferring probe\n");
+			return -EPROBE_DEFER;
+		}
+		pr_err("failed to get reg-lcm-1v8 LDO: %d\n", ret);
+	} else {
+		pr_info("LCM: lcm get supply ok, voltage=%d\n", regulator_get_voltage(lcm_vgp));
+		lcm_vgp_supply_enable();
+	}
+
+	GPIO_LCD_ID = of_get_named_gpio(np, "gpio_lcd_id", 0);
+	if (GPIO_LCD_ID >= 0)
+		devm_gpio_request(&pdev->dev, GPIO_LCD_ID, "GPIO_LCD_ID");
+	GPIO_LCD_RST = of_get_named_gpio(np, "gpio_lcd_rst", 0);
+	if (GPIO_LCD_RST >= 0)
+		devm_gpio_request(&pdev->dev, GPIO_LCD_RST, "GPIO_LCD_RST");
+	GPIO_65132_ENP = of_get_named_gpio(np, "gpio_lcd_enp", 0);
+	if (GPIO_65132_ENP >= 0)
+		devm_gpio_request(&pdev->dev, GPIO_65132_ENP, "GPIO_65132_ENP");
+	GPIO_65132_ENN = of_get_named_gpio(np, "gpio_lcd_enn", 0);
+	if (GPIO_65132_ENN >= 0)
+		devm_gpio_request(&pdev->dev, GPIO_65132_ENN, "GPIO_65132_ENN");
+
+	pr_info("[KERNEL/LCM] probe id=%d rst=%d enp=%d enn=%d\n",
+		GPIO_LCD_ID, GPIO_LCD_RST, GPIO_65132_ENP, GPIO_65132_ENN);
+	return 0;
+}
+
+static int lcm_remove(struct platform_device *pdev)
+{
+	return 0;
+}
+
+static const struct of_device_id lcm_of_ids[] = {
+	{ .compatible = "mediatek,nt35523_fhd", },
+	{}
+};
+
+static struct platform_driver lcm_driver = {
+	.probe = lcm_probe,
+	.remove = lcm_remove,
+	.driver = {
+		.name = "lcm",
+		.owner = THIS_MODULE,
+		.of_match_table = lcm_of_ids,
+	},
+};
+
+static int __init lcm_init_mod(void)
+{
+	return platform_driver_register(&lcm_driver);
+}
+
+static void __exit lcm_exit_mod(void)
+{
+	platform_driver_unregister(&lcm_driver);
+}
+
+module_init(lcm_init_mod);
+module_exit(lcm_exit_mod);
 
 LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv = {
 	.name = "nt35523_fhd_vdo_boe",
@@ -394,5 +786,7 @@ LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv = {
 	.init_power = lcm_init_power,
 	.suspend_power = lcm_suspend_power,
 	.resume_power = lcm_resume_power,
+	.update = lcm_update,
 	.compare_id = lcm_compare_id,
+	.set_backlight = lcm_set_backlight,
 };

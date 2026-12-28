@@ -7,7 +7,7 @@
 #   DEFCONFIG       树里的 defconfig 名（没有内嵌 config 时的兜底）
 #   KERNEL_TARGET   默认 Image；MTK 树自带 DTB 时可用 Image.gz-dtb
 #   LCMPATCH=0      不改 LCM 驱动（默认会把节点名/GPIO 属性名改成 DTS 里真实存在的）
-#   BOE_LCM=0       不安装逆向的 NT35523 BOE 屏驱（默认 1 = 安装并选中）
+#   BOE_LCM=0       不安装原厂 NT35523 BOE 屏驱（默认 1 = 安装并选中）
 #   ADB_NOAUTH=0    不关闭 adb 授权要求（默认会改 ramdisk 的 ro.adb.secure=0）
 #   STOCK_BOOT      原厂 boot.img 路径（有则从中提取真实 .config，并作为打回模板）
 #   INPUT_DEFCONFIG 外部 defconfig 文件（社区补丁仓库的 h3000s_defconfig）
@@ -529,21 +529,18 @@ else
 fi
 make ARCH=arm64 HOSTCC="$HOSTCC_FIX" HOSTCFLAGS="$HOSTCFLAGS_FIX" olddefconfig
 
-# ---- 逆向 BOE 屏驱：必须在 .config 生成之后、LCMPATCH/sed 之前 ----
-# 默认安装 kernel-patches/boe-lcm/ 里的 nt35523_fhd_vdo_boe 驱动，
-# 并把 CONFIG_CUSTOM_KERNEL_LCM 指向它。LCMPATCH 随后会把 compatible
-# 从 mediatek,mt8173-lcm 改成设备树上真实存在的 mediatek,nt35523_fhd。
+# ---- 原厂 BOE 屏驱：必须在 .config 生成之后 ----
+# 2026-12-28: 换成 EEBBK Android 7.0 真源码（792 行 nt35523_fhd_vdo_boe），
+# 内含双面板表、vendor_id/LCD_ID、reg-lcm-1v8/TPS65132 上下电、完整 suspend/resume。
+# 驱动自己以 platform_driver 匹配 mediatek,nt35523_fhd，不再需要旧的 sed 适配。
 if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
-    echo "--- 安装逆向 NT35523 BOE 屏驱（默认开）---"
+    echo "--- 安装原厂 NT35523 BOE 屏驱（EEBBK Android7 真源码，默认开）---"
     # ★ GPIO 名字修复必须在安装 BOE 屏驱之前：DTS 用的是 gpio_lcm_rst_en /
     # 已证伪并删除的 BOE 补丁（2026-12-14，详见 docs/显示修复补丁状态表.md）：
     #   patch_boe_gpio_fix.py   —— 基于错误 DTS 假设（设备用 h3000s.dts，GPIO 本就对）
     #   patch_boe_lk_timing.py  —— 错把 LK bootloader 12/12/32ms 当 kernel 值（原厂 kernel 是 5/2/15ms）
-    # 原厂 23 项 BOE 表（用户逐指令反汇编证实：vendor id=0/pio89=0 走此表）
-    if [ "${BOE_TABLE23:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_table23.py" ]; then
-        echo "--- BOE 初始化表换成原厂 23 项（默认开）---"
-        "$PY" "$ROOT/scripts/patch_boe_table23.py" "$ROOT" || die "BOE 23项表补丁失败"
-    fi
+    # 真源码里已内置两套表：lcm_init_gpio0_setting(23项) / lcm_init_gpio1_setting(109项)，
+    # 运行时按 vendor_id / GPIO_LCD_ID 选择。旧的 BOE_TABLE23 只改逆向版 tables.inc，已停用。
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
     echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
@@ -576,7 +573,8 @@ fi
 #
 #   映射关系：vsp→enp  vsn→enn  rst_en/rst_en_new→rst  1v8→enp（硬件无独立 1.8V 脚）
 #   不想要这个行为就设 LCMPATCH=0。
-if [ "${LCMPATCH:-1}" = "1" ]; then
+# 真驱动已经用对 DT 节点/GPIO 名；以下旧 sed 适配默认不再执行（保留 LCMPATCH=1 回退）。
+if [ "${LCMPATCH:-0}" = "1" ]; then
     LCM_NAME=$(sed -n 's/^CONFIG_CUSTOM_KERNEL_LCM="\(.*\)"$/\1/p' .config 2>/dev/null | head -1 || true)
     LCM_DIR="drivers/misc/mediatek/lcm/$LCM_NAME"
     echo "当前选中的屏驱动: $LCM_NAME"
@@ -612,21 +610,14 @@ if [ "${LCMPATCH:-1}" = "1" ]; then
 fi
 
 
-# ★ 唯一的显示兜底：熄屏不拆管线（保留面板 LK 初始化状态）。
-#   150+ 版试错证明内核 resume 重建 DSI/PHY 会黑屏；在拿到匹配源码前，
-#   这是唯一能正常显示的方案。默认 SKIP_TEARDOWN=1（开机即兜底）。
-#   ★ 2026-12-19：sleep death 抓包定位到 kernel suspend 时 CMDQ 驱动会把
-#   仍活动的 Scenario 11（CMDQ_SCENARIO_TRIGGER_LOOP）当活动任务杀掉；
-#   停 loop 后 resume 也无法恢复（MUTEX0_STREAM_EOF 仍超时）。只跳过 cmdqCoreSuspend
-#   也不够：系统真正进入 suspend 后显示仍失去 VSYNC/MUTEX0 事件。现在 skip 生效时
-#   primary_display_suspend 开头直接返回保持 trigger loop 常驻，用 s3pro_skip_display
-#   wakelock 阻止系统 suspend，并在 cmdq/v2/cmdq_driver.c 的 cmdq_suspend() 里跳过
-#   cmdqCoreSuspend() 作为额外防线。SKIP_TEARDOWN=0 仍只用于受控实验。
-if [ "${SKIP_TEARDOWN:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
-    echo "--- 显示兜底：suspend 不拆管线（默认开）---"
+# ★ 旧的黑屏兜底：熄屏不拆管线。接入原厂真 LCM 驱动后默认关闭（SKIP_TEARDOWN=0），
+#   让原厂驱动的 lcm_suspend/suspend_power 和 lcm_resume/resume_power 真正运行。
+#   若需比较旧兜底可显式 SKIP_TEARDOWN=1。
+if [ "${SKIP_TEARDOWN:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
+    echo "--- 显示兜底：suspend 不拆管线（SKIP_TEARDOWN=1）---"
     "$PY" "$ROOT/scripts/patch_skip_teardown.py" . || die "skip teardown 补丁失败"
 else
-    echo "跳过显示兜底（SKIP_TEARDOWN=${SKIP_TEARDOWN:-1}）"
+    echo "跳过显示兜底（SKIP_TEARDOWN=${SKIP_TEARDOWN:-0}，真 LCM 正常 suspend/resume）"
 fi
 
 # ✦ SPM suspend 实验：保留 DDRPHY 供电，让显示管线在 CPU 深睡后仍能取帧。
@@ -1319,10 +1310,9 @@ echo "产物: $IMG ($(stat -c%s "$IMG") 字节)"
 #
 #   只检查【当前开启的】补丁，关掉的补丁当然不会有标记。
 CHECK_MARKS=""
-# 显示相关：兜底补丁 + 逆向 BOE 屏驱
-[ "${SKIP_TEARDOWN:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
-[ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_LCM"
-[ "${BOE_TABLE23:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_BOE_TABLE23"
+# 显示相关：旧兜底补丁（默认关）+ 原厂 BOE 屏驱（用驱动 .name 字符串作镜像标记）
+[ "${SKIP_TEARDOWN:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
+[ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS nt35523_fhd_vdo_boe"
 [ "${TOUCH_GESTURE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_GT911_GESTURE"
 [ "${DDRPHY_KEEP_ON:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SPM_KEEP_DDRPHY"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。

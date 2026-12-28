@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把逆向得到的 NT35523 BOE 屏驱装进内核树（幂等，不删任何现有补丁）。
+"""把原厂 NT35523 BOE 屏驱装进内核树（幂等，不删任何现有补丁）。
+
+驱动来自 EEBBK Android 7.0 内核源码（XJLS-PBHC fork，commit 91c4018f）：
+真正的 792 行 nt35523_fhd_vdo_boe 双 DSI 驱动，含双面板表、vendor_id/LCD_ID
+选择、TPS65132 GPIO、reg-lcm-1v8 上下电和完整 suspend/resume。
 
 用法：
     python3 scripts/patch_boe_lcm.py <kernel-tree> [--dry-run]
@@ -23,7 +27,7 @@ LCM = "nt35523_fhd_vdo_boe"
 DRIVER = LCM + "_lcm_drv"
 
 SRC_SUB = os.path.join("kernel-patches", "boe-lcm")
-FILES = ["nt35523_fhd_vdo_boe.c", "tables.inc", "Makefile", "INTEGRATION.md"]
+FILES = ["nt35523_fhd_vdo_boe.c", "Makefile", "INTEGRATION.md"]
 
 
 def fail(msg):
@@ -45,7 +49,7 @@ def main():
         if not os.path.isfile(os.path.join(src, f)):
             return fail("缺少补丁资源 %s" % os.path.join(src, f))
 
-    print("--- BOE LCM 驱动安装 ---")
+    print("--- 原厂 BOE LCM 驱动安装 ---")
     print("  源: %s" % src)
     print("  目标: %s" % dst)
     if dry:
@@ -112,12 +116,25 @@ def main():
         open(lst, "w", encoding="utf-8", errors="surrogateescape", newline="").write(t)
     print("  mt65xx_lcm_list.c: 注册项已就绪")
 
-    # 4) 自检
+    # 4) 自检（礼物真源码的入口/表/上下电都在同一个 .c 里）
     c = open(os.path.join(dst, "nt35523_fhd_vdo_boe.c"), encoding="utf-8").read()
+    mk = open(os.path.join(dst, "Makefile"), encoding="utf-8").read()
     checks = {
-        "驱动标记进日志": 'pr_info' in c and MARK in c,
-        "初始化表存在": (os.path.getsize(os.path.join(dst, "tables.inc")) > 1000 and
-                     "REGFLAG_END_OF_TABLE" in open(os.path.join(dst, "tables.inc"), encoding="utf-8", errors="surrogateescape").read()),
+        "原厂驱动代码已复制": len(c) > 20000 and
+                            "LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv" in c,
+        "双面板初始化表": ("lcm_init_gpio0_setting" in c and
+                        "lcm_init_gpio1_setting" in c and
+                        "REGFLAG_END_OF_TABLE" in c),
+        "vendor_id/LCD_ID 选择": "lcm_get_vendor_id" in c and "GPIO_LCD_ID" in c,
+        "regulator/GPIO 上下电": ("devm_regulator_get" in c and
+                               "lcm_vgp_supply_enable" in c and
+                               "gpio_lcd_enp" in c and "gpio_lcd_enn" in c),
+        "原厂 suspend/resume": ("lcm_suspend_setting" in c and
+                              "static void lcm_suspend(void)" in c and
+                              "static void lcm_resume(void)" in c),
+        "platform driver probe": ("platform_driver_register" in c and
+                                "mediatek,nt35523_fhd" in c),
+        "Makefile 编译驱动": "obj-y += nt35523_fhd_vdo_boe.o" in mk,
         ".config 指向新驱动": 'CONFIG_CUSTOM_KERNEL_LCM="%s"' % LCM in open(cfg, encoding="utf-8", errors="surrogateescape").read(),
         "extern 存在": decl in open(hdr, encoding="utf-8", errors="surrogateescape").read(),
         "注册项存在": DRIVER in open(lst, encoding="utf-8", errors="surrogateescape").read(),
@@ -130,7 +147,7 @@ def main():
         ok = ok and v
     if not ok:
         return fail("自检失败")
-    print("  BOE LCM 安装完成（skip_teardown 未改动）")
+    print("  BOE LCM 安装完成（原厂真源码；skip_teardown 未改动）")
     return 0
 
 
