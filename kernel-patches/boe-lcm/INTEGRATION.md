@@ -42,6 +42,5 @@ reg-lcm-1v8-supply = <&mt6397_vgp4_reg>;
 ## 开关
 
 - `BOE_LCM=1`（默认）：安装本真驱动
-- `BOE_TABLE23`：已从 build.sh 移除；真驱动自己处理 23/109 两项表
-- `SKIP_TEARDOWN=0`（默认）：不再绕过 suspend，让真驱动 suspend/resume 运行
-- `LCMPATCH=0`（默认）：真驱动已使用 `mediatek,nt35523_fhd` 和 `gpio_lcd_*`，不需要旧 sed
+- 真驱动自己处理 23/109 两项表；`BOE_TABLE23`、`SKIP_TEARDOWN`、`DDRPHY_KEEP_ON`
+  与旧 `LCMPATCH` sed 均已从 build.sh / workflow / 旧测试中**彻底删除**，不是仅改默认值

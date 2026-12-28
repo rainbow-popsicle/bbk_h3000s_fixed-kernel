@@ -1,5 +1,11 @@
 # 原厂真 LCM 驱动接入与休眠唤醒验证（2026-12-28）
 
+> 2026-12-28 后续清理：原 `BOE_TABLE23`、`SKIP_TEARDOWN`、`DDRPHY_KEEP_ON` 与旧
+> `LCMPATCH` sed 已从 build.sh / workflow / tests **整段删除**；旧脚本
+> `patch_skip_teardown.py`、`patch_spm_ddrphy.py`、`patch_boe_table23.py`、
+> `tests/test_lcm_patch.py`、旧 `kernel-patches/boe-lcm/tables.inc` 及所有仓库内
+> `__pycache__/*.pyc` 也已删除。下文“默认关闭”是清理前的历史记录。
+
 ## 来源
 
 `XJLS-PBHC/android_kernel_eebbk_mt8176` 的 `EEBBK-8176-android-N` 分支，

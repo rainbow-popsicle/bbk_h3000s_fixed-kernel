@@ -6,7 +6,6 @@
 #   KERNEL_BRANCH   分支
 #   DEFCONFIG       树里的 defconfig 名（没有内嵌 config 时的兜底）
 #   KERNEL_TARGET   默认 Image；MTK 树自带 DTB 时可用 Image.gz-dtb
-#   LCMPATCH=0      不改 LCM 驱动（默认会把节点名/GPIO 属性名改成 DTS 里真实存在的）
 #   BOE_LCM=0       不安装原厂 NT35523 BOE 屏驱（默认 1 = 安装并选中）
 #   ADB_NOAUTH=0    不关闭 adb 授权要求（默认会改 ramdisk 的 ro.adb.secure=0）
 #   STOCK_BOOT      原厂 boot.img 路径（有则从中提取真实 .config，并作为打回模板）
@@ -99,7 +98,7 @@ for s in \
     patch_battery_temp_scale.py patch_battery_aging_helpers.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
     patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
-    patch_skip_teardown.py patch_spm_ddrphy.py patch_boe_table23.py patch_boe_lcm.py patch_kpd_hall.py \
+    patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py patch_cappu_kpoc.py patch_offline_charge.py \
@@ -546,7 +545,7 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
     #   patch_boe_gpio_fix.py   —— 基于错误 DTS 假设（设备用 h3000s.dts，GPIO 本就对）
     #   patch_boe_lk_timing.py  —— 错把 LK bootloader 12/12/32ms 当 kernel 值（原厂 kernel 是 5/2/15ms）
     # 真源码里已内置两套表：lcm_init_gpio0_setting(23项) / lcm_init_gpio1_setting(109项)，
-    # 运行时按 vendor_id / GPIO_LCD_ID 选择。旧的 BOE_TABLE23 只改逆向版 tables.inc，已停用。
+    # 运行时按 vendor_id / GPIO_LCD_ID 选择；旧 table23/兜底补丁已删除。
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
 else
     echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
@@ -561,83 +560,6 @@ fi
 
 # 已证伪并删除 patch_resume_order.py（2026-12-14）：LOS14.1 反汇编证实原厂
 # resume 顺序是 config→lcm_resume→start（0x423204→0x42326c→0x423334），基线本来就是对的。
-
-# ---- 屏驱动补丁：必须在 .config 生成之后、make 之前 ----
-# ★ 屏点不亮的真正原因（三个问题叠加，缺一不可）：
-#
-#   1) 驱动去 of_find_compatible_node(NULL,NULL,"mediatek,mt8173-lcm") 找节点，
-#      但设备树里根本没有这个 compatible（原厂 7.0 / FIXED5 / 作者成品三份 DTB
-#      全都没有）→ node = NULL → 后面所有 of_get_named_gpio 返回 -2 → 屏永不点亮。
-#      设备树里真正带 GPIO 属性的节点是 "mediatek,nt35523_fhd"。
-#
-#   2) 属性名对不上：驱动查 gpio_lcm_vsp_en/vsn/rst_en/rst_en_new/1v8_en，
-#      设备树里只有 gpio_lcd_enp / gpio_lcd_enn / gpio_lcd_rst / gpio_lcd_id。
-#
-#   3) 硬件只有 4 个 GPIO（id/enp/enn/rst），驱动要 5 个 → 必然有两个指到同一引脚
-#      → 第二次 gpio_request 返回 -EBUSY → 代码里 `goto out;` 直接放弃整个初始化。
-#      去掉 goto 之后 out: 标签没人引用，-Werror 会报 unused-label，所以标签一起删。
-#
-#   映射关系：vsp→enp  vsn→enn  rst_en/rst_en_new→rst  1v8→enp（硬件无独立 1.8V 脚）
-#   不想要这个行为就设 LCMPATCH=0。
-# 真驱动已经用对 DT 节点/GPIO 名；以下旧 sed 适配默认不再执行（保留 LCMPATCH=1 回退）。
-if [ "${LCMPATCH:-0}" = "1" ]; then
-    LCM_NAME=$(sed -n 's/^CONFIG_CUSTOM_KERNEL_LCM="\(.*\)"$/\1/p' .config 2>/dev/null | head -1 || true)
-    LCM_DIR="drivers/misc/mediatek/lcm/$LCM_NAME"
-    echo "当前选中的屏驱动: $LCM_NAME"
-    if [ -z "$LCM_NAME" ] || [ ! -d "$LCM_DIR" ]; then
-        warn "找不到 $LCM_DIR，退回全目录搜索"
-        LCM_DIR="drivers/misc/mediatek/lcm"
-    fi
-
-    LCM_FILES=$(grep -rlE 'gpio_lcm_|mediatek,mt8173-lcm' "$LCM_DIR" 2>/dev/null || true)
-    if [ -n "$LCM_FILES" ]; then
-        for f in $LCM_FILES; do
-            sed -i 's/"mediatek,mt8173-lcm"/"mediatek,nt35523_fhd"/g' "$f"
-            sed -i 's/gpio_lcm_rst_en_new/gpio_lcd_rst/g' "$f"
-            sed -i 's/gpio_lcm_rst_en/gpio_lcd_rst/g' "$f"
-            sed -i 's/gpio_lcm_vsp_en/gpio_lcd_enp/g' "$f"
-            sed -i 's/gpio_lcm_vsn_en/gpio_lcd_enn/g' "$f"
-            sed -i 's/gpio_lcm_1v8_en/gpio_lcd_enp/g' "$f"
-            echo "已改: $f"
-
-            if grep -q 'lcm_get_gpio_infor' "$f"; then
-                sed -i 's/goto out;/;/' "$f"
-                sed -i 's/^[[:space:]]*out:[[:space:]]*$//' "$f"
-                echo "  已去掉 goto out 和 out: 标签"
-                sed -n '/void lcm_get_gpio_infor/,/^}/p' "$f" > /tmp/lcm_after.txt
-                echo "  --- 改后的函数（只看关键行）---"
-                grep -nE 'of_find_compatible_node|of_get_named_gpio|goto out|out:' /tmp/lcm_after.txt 2>/dev/null | sed 's/^/    /' || true
-            fi
-        done
-    else
-        warn "在 $LCM_DIR 里没找到需要改的字符串，跳过"
-    fi
-
-fi
-
-
-# ★ 旧的黑屏兜底：熄屏不拆管线。接入原厂真 LCM 驱动后默认关闭（SKIP_TEARDOWN=0），
-#   让原厂驱动的 lcm_suspend/suspend_power 和 lcm_resume/resume_power 真正运行。
-#   若需比较旧兜底可显式 SKIP_TEARDOWN=1。
-if [ "${SKIP_TEARDOWN:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_skip_teardown.py" ]; then
-    echo "--- 显示兜底：suspend 不拆管线（SKIP_TEARDOWN=1）---"
-    "$PY" "$ROOT/scripts/patch_skip_teardown.py" . || die "skip teardown 补丁失败"
-else
-    echo "跳过显示兜底（SKIP_TEARDOWN=${SKIP_TEARDOWN:-0}，真 LCM 正常 suspend/resume）"
-fi
-
-# ✦ SPM suspend 实验：保留 DDRPHY 供电，让显示管线在 CPU 深睡后仍能取帧。
-#   只加一个 SPM sleep flag；不会自动释放 s3pro_skip_display wakelock。
-#   2026-12-20 实验结论：仅保留 DDRPHY 供电仍会睡死，不是充分条件；
-#   默认关闭，仅留作以后对照。需要时显式 DDRPHY_KEEP_ON=1。
-if [ "${DDRPHY_KEEP_ON:-0}" = "1" ] && [ -f "$ROOT/scripts/patch_spm_ddrphy.py" ]; then
-    echo "--- SPM suspend 实验：保留 DDRPHY 供电 ---"
-    "$PY" "$ROOT/scripts/patch_spm_ddrphy.py" . || die "SPM DDRPHY 补丁失败"
-else
-    echo "跳过 SPM DDRPHY 实验（DDRPHY_KEEP_ON=${DDRPHY_KEEP_ON:-0}）"
-fi
-
-
 
 # ★ 触摸修复：GT911 分辨率 800x1280 → 1536x2048 + 校准矩阵改恒等变换。
 #   实机证据（getevent）：
@@ -1316,11 +1238,9 @@ echo "产物: $IMG ($(stat -c%s "$IMG") 字节)"
 #
 #   只检查【当前开启的】补丁，关掉的补丁当然不会有标记。
 CHECK_MARKS=""
-# 显示相关：旧兜底补丁（默认关）+ 原厂 BOE 屏驱（用驱动 .name 字符串作镜像标记）
-[ "${SKIP_TEARDOWN:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SKIP_TEARDOWN"
+# 显示：原厂 BOE 屏驱（用驱动 .name 字符串作镜像标记）
 [ "${BOE_LCM:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS nt35523_fhd_vdo_boe"
 [ "${TOUCH_GESTURE:-1}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_GT911_GESTURE"
-[ "${DDRPHY_KEEP_ON:-0}" = "1" ] && CHECK_MARKS="$CHECK_MARKS S3PRO_SPM_KEEP_DDRPHY"
 # 注：其他功能补丁（binder/battery/传感器）的生效验证保持原有方式，此处不额外加标记。
 
 if [ -n "$CHECK_MARKS" ]; then

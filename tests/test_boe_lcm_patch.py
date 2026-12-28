@@ -26,9 +26,6 @@ LCM_DRIVER *lcm_driver_list[] = {
 unsigned int lcm_count = sizeof(lcm_driver_list) / sizeof(LCM_DRIVER *);
 """
 
-SKIP_MARK = "S3PRO_SKIP_TEARDOWN"
-
-
 def main():
     tmp = tempfile.mkdtemp(prefix="boe-lcm-test-")
     try:
@@ -38,10 +35,7 @@ def main():
             'CONFIG_CUSTOM_KERNEL_LCM="nt35523_wqxga_dsi_vdo_sharp"\n')
         open(os.path.join(lcm, "mt65xx_lcm_list.h"), "w").write(HDR)
         open(os.path.join(lcm, "mt65xx_lcm_list.c"), "w").write(LST)
-        # 模拟已有兜底补丁留下的标记，确认本补丁不删它
-        open(os.path.join(tmp, "primary_display.c"), "w").write("// " + SKIP_MARK + "\n")
-
-        r = subprocess.run([sys.executable, SCRIPT, tmp], capture_output=True,
+          r = subprocess.run([sys.executable, SCRIPT, tmp], capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
         print(r.stdout.strip())
         if r.returncode != 0:
@@ -53,9 +47,7 @@ def main():
         lst = open(os.path.join(lcm, "mt65xx_lcm_list.c")).read()
         drv = open(os.path.join(lcm, "nt35523_fhd_vdo_boe",
                                 "nt35523_fhd_vdo_boe.c")).read()
-        skip = open(os.path.join(tmp, "primary_display.c")).read()
-
-        checks = {
+          checks = {
             ".config 选中 BOE": 'CONFIG_CUSTOM_KERNEL_LCM="nt35523_fhd_vdo_boe"' in cfg,
             "extern 已插入": "extern LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv;" in hdr,
             "注册项已插入": "&nt35523_fhd_vdo_boe_lcm_drv," in lst,
@@ -69,8 +61,7 @@ def main():
               "platform probe": ("mediatek,nt35523_fhd" in drv and
                               "platform_driver_register" in drv),
               "Makefile 已复制": os.path.isfile(os.path.join(lcm, "nt35523_fhd_vdo_boe", "Makefile")),
-            "skip_teardown 标记未删": SKIP_MARK in skip,
-        }
+          }
         ok = True
         for k, v in checks.items():
             print(("  [ok]   " if v else "  [FAIL] ") + k)

@@ -58,9 +58,9 @@ BUILD_SH = os.path.join(SCRIPTS, "build.sh")
 #    patch_skip_teardown.py（SKIP_TEARDOWN=1，熄屏不拆管线）。
 #    build.sh:1005 也用同一标记做镜像静态验证，两边必须对齐。
 # ---------------------------------------------------------------------------
-REQUIRED_MARKS = {
-    "patch_skip_teardown.py": "S3PRO_SKIP_TEARDOWN",
-}
+# 显示兜底补丁（skip_teardown）已随原厂 LCM 驱动接入而删除；
+# 当前没有需要保留的旧显示二进制标记。仍保留此框架给其它补丁。
+REQUIRED_MARKS = {}
 
 # ---------------------------------------------------------------------------
 # 4) build.sh 引用的外部资源文件（不是 patch_*.py，所以预检和标记检查都覆盖不到）

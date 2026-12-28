@@ -36,10 +36,6 @@ on:
         description: '安装原厂 NT35523 BOE 完整屏驱（EEBBK Android7 真源码，默认开）'
         type: boolean
         default: true
-      skip_teardown:
-        description: '保留旧兜底：熄屏不拆管线。默认关闭，让原厂 LCM 正常 suspend/resume。'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -58,8 +54,6 @@ jobs:
         run: python3 tests/test_workflow.py
       - name: TWRP 模块打包检查
         run: python3 tests/test_twrp_zip.py
-      - name: 屏驱动补丁测试（在 mock 树里用真实 bash 跑那段 sed）
-        run: python3 tests/test_lcm_patch.py
       - name: BOE 屏驱安装测试
         run: python3 tests/test_boe_lcm_patch.py
   build:
@@ -97,7 +91,6 @@ jobs:
           TOOLCHAIN: ${{ inputs.toolchain || 'gcc49' }}
           DRY_RUN: ${{ (inputs.dry_run && '1') || '0' }}
           BOE_LCM: ${{ (inputs.boe_lcm && '1') || '0' }}
-          SKIP_TEARDOWN: ${{ (inputs.skip_teardown && '1') || '0' }}
         run: bash scripts/build.sh
 
       - name: 上传产物
