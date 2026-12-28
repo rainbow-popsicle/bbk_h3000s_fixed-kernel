@@ -594,8 +594,10 @@ int lcm_vgp_supply_enable(void)
 	int ret;
 	if (!lcm_vgp)
 		return 0;
-	if (regulator_is_enabled(lcm_vgp))
-		return 0;
+	/* Do not skip regulator_enable() when hardware is already on (boot-on).
+	 * Skipping leaves use_count at 0, then lcm_vgp_supply_disable() triggers
+	 * "unbalanced disables for vgp4" on the first suspend. Always take one
+	 * reference here; the matching disable is done in suspend_power(). */
 	ret = regulator_enable(lcm_vgp);
 	if (!ret)
 		pr_info("LCM: lcm_vgp_supply_enable pass\n");
@@ -608,6 +610,9 @@ int lcm_vgp_supply_disable(void)
 {
 	int ret = 0;
 	if (!lcm_vgp)
+		return 0;
+	/* Guard double-suspend paths: do not disable an already-off regulator. */
+	if (!regulator_is_enabled(lcm_vgp))
 		return 0;
 	ret = regulator_disable(lcm_vgp);
 	return ret;
