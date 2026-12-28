@@ -32,14 +32,14 @@ on:
         description: '只验证工具链/源码/配置，不编译（第一次接新树建议先跑）'
         type: boolean
         default: false
-      boe_lcm:
-        description: '安装逆向的 NT35523 BOE 完整屏驱（默认开）'
-        type: boolean
-        default: true
-      skip_teardown:
-        description: '保留兜底：熄屏不拆管线（默认开）。装好完整 BOE 屏驱后可尝试关掉验证；本任务不删除它。'
-        type: boolean
-        default: true
+        boe_lcm:
+          description: '安装原厂 NT35523 BOE 完整屏驱（EEBBK Android7 真源码，默认开）'
+          type: boolean
+          default: true
+        skip_teardown:
+          description: '保留旧兜底：熄屏不拆管线。默认关闭，让原厂 LCM 正常 suspend/resume。'
+          type: boolean
+          default: false
 
 permissions:
   contents: read
