@@ -81,9 +81,10 @@ void other_panel(void)
 def extract_block() -> str:
     """从 build.sh 里抠出 LCMPATCH 那段 if ... fi"""
     text = open(BUILD_SH, encoding="utf-8").read()
-    start = text.find('if [ "${LCMPATCH:-1}" = "1" ]; then')
-    if start < 0:
+    m = re.search(r'if \[ "\$\{LCMPATCH:-[01]\}" = "1" \]; then', text)
+    if not m:
         raise SystemExit("build.sh 里找不到 LCMPATCH 块")
+    start = m.start()
     depth = 0
     lines = text[start:].split("\n")
     out = []
