@@ -15,3 +15,4 @@
 #   · 没列出的 → 【不 chown】，由 cp 保留原属主（新建文件默认 root:root）
 
 vendor/bin/hw/wpa_supplicant root:shell
+bin/qlvoice-fw.sh root:shell

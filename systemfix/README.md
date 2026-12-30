@@ -79,3 +79,18 @@ python scripts/pack_systemfix.py --pack
 清单是唯一事实来源，多一个错文件就可能让下次刷机开不了机。
 
 详见 `docs/固化成包.md`。
+
+---
+
+## QuickLogic 内置麦克风修复链（2026-12-30）
+
+32 位 audio HAL 链路（与清单中原有的 64 位 `vendor/lib64/hw/audio.primary.mt8173.so` 不是同一文件）：
+
+- `vendor/lib/hw/audio.primary.mt8173.so`：HAL wrapper（12848B，转发到原厂 HAL 并调用 `libqlvoicecontrol.so`）
+- `vendor/lib/hw/audio.primary.mt8173_hw.so`：重命名保存的原厂 32 位 HAL
+- `lib/libqlvoicecontrol.so`：wrapper 硬编码依赖的 QuickLogic 语音库
+- `etc/init/audioserver.rc`：给 audioserver 增加 `input` 组
+- `etc/init/qlvoice.rc` + `bin/qlvoice-fw.sh`（755，`root:shell`）：开机固件下载重试、`/dev/input/eventN` chmod 0666、重启 audioserver
+- `vendor/etc/audio_effects.conf`、`etc/audio_effects.conf`：追加 `pre_processing` 块（定义保持注释；启用 AEC/NS/AGC 会导致 Android 8.1 `loadInputEffectConfigurations` 空指针崩溃，**不要取消注释**）
+
+依赖内核侧 `ql_voice` + QLSPI 中断确认修复（`OPT_DIS_CLR_INT_STS` 取消、`clear_intr_sts_s3()` 恢复、threaded IRQ），见 `HANDOFF_QLVOICE_MIC.md` 与 `work/ql_mic_reports/`。

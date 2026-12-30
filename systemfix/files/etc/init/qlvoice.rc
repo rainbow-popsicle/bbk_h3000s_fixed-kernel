@@ -1,0 +1,14 @@
+service qlvoice_fw /system/bin/qlvoice-fw.sh
+    user root
+    group root audio
+    oneshot
+    disabled
+
+on boot
+    chown root audio /sys/kernel/fw_loader/fw_download
+    chmod 0660 /sys/kernel/fw_loader/fw_download
+    chown root audio /sys/kernel/fw_loader/fw_download_sts
+    chmod 0660 /sys/kernel/fw_loader/fw_download_sts
+    chown root audio /dev/qls3voice_cmd
+    chmod 0660 /dev/qls3voice_cmd
+    start qlvoice_fw
