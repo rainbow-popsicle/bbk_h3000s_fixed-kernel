@@ -58,7 +58,10 @@
 #define	OPT_READ_BURST_SIZE
 
 /*	Disable clearing of interrupt sts in QLSPI */
-#define	OPT_DIS_CLR_INT_STS
+// h3000s: AP must clear SW_INTR_2_REG after each M4->AP interrupt,
+// otherwise the interrupt line stays asserted and the firmware stops
+// delivering voice command ACK events.
+//#define	OPT_DIS_CLR_INT_STS
 
 /*	Enable chip selection control in SPI slave driver */
 //#define	EN_CS_CONTROL
