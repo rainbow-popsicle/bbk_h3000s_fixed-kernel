@@ -47,6 +47,8 @@ static int qlvoice_opened;
 static unsigned int qlvoice_isr_count;
 static unsigned int qlvoice_write_enter_count;
 
+static QL_Status qlvoice_process_event(void *data);
+
 static int qlvoice_open(struct inode *inode, struct file *file)
 {
 	if (qlvoice_opened)
@@ -113,15 +115,20 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 			ret = QLSPI_Trigger_Intr();
 			pr_info("ql_voice write4 trigger: ret=%d\n", ret);
 			if (ret == QL_STATUS_OK) {
-				u32 ia[2] = { 0, 0 }, ib[2] = { 0, 0 };
-				msleep(50);
-				QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-						 (uint8_t *)ia, 8);
-				msleep(200);
-				QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-						 (uint8_t *)ib, 8);
-				pr_info("ql_voice postwrite ring: 50ms=%u/%u 250ms=%u/%u\n",
-					ia[0], ia[1], ib[0], ib[1]);
+				u32 ia[2] = { 0, 0 };
+				int tries;
+
+				for (tries = 0; tries < 10; tries++) {
+					msleep(20);
+					if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+							     (uint8_t *)ia, 8) == QL_STATUS_OK &&
+					    ia[1] != ia[0])
+						break;
+				}
+				pr_info("ql_voice postwrite poll: tries=%d ring=%u/%u\n",
+					tries, ia[0], ia[1]);
+				if (ia[1] != ia[0])
+					qlvoice_process_event(NULL);
 			}
 			if (ret != QL_STATUS_OK)
 				return -EFAULT;
