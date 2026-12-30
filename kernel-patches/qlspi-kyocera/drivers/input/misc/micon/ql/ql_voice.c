@@ -44,6 +44,7 @@ static struct device *qlvoice_dev;
 static struct input_dev *qlvoice_input;
 static int qlvoice_opened;
 static unsigned int qlvoice_isr_count;
+static unsigned int qlvoice_write_enter_count;
 
 static int qlvoice_open(struct inode *inode, struct file *file)
 {
@@ -71,12 +72,18 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 	void *tmp;
 	int ret;
 
+	qlvoice_write_enter_count++;
+	if (qlvoice_write_enter_count <= 80)
+		pr_info("ql_voice write entry #%u: count=%zu\n",
+			qlvoice_write_enter_count, count);
 	if (count < sizeof(cmd)) {
 		pr_err("ql_voice write: short command %zu\n", count);
 		return -EFAULT;
 	}
-	if (copy_from_user(&cmd, buf, sizeof(cmd)))
+	if (copy_from_user(&cmd, buf, sizeof(cmd))) {
+		pr_err("ql_voice write: copy_from_user header failed\n");
 		return -EFAULT;
+	}
 	pr_info("ql_voice write: count=%zu magic=%08x op=%u addr=%08x len=%u flag=%u value=%08x\n",
 		count, cmd.magic, cmd.op, cmd.addr, cmd.len, cmd.flag, cmd.value);
 
