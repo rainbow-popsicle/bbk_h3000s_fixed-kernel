@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""验证 patch_boe_lcm.py 能装原厂 BOE 驱动到 mock 内核树，且不碰 skip_teardown。"""
+"""验证 patch_boe_lcm.py 能装原厂 BOE 驱动到 mock 内核树。"""
 import os
 import shutil
 import subprocess
@@ -26,6 +26,7 @@ LCM_DRIVER *lcm_driver_list[] = {
 unsigned int lcm_count = sizeof(lcm_driver_list) / sizeof(LCM_DRIVER *);
 """
 
+
 def main():
     tmp = tempfile.mkdtemp(prefix="boe-lcm-test-")
     try:
@@ -35,7 +36,7 @@ def main():
             'CONFIG_CUSTOM_KERNEL_LCM="nt35523_wqxga_dsi_vdo_sharp"\n')
         open(os.path.join(lcm, "mt65xx_lcm_list.h"), "w").write(HDR)
         open(os.path.join(lcm, "mt65xx_lcm_list.c"), "w").write(LST)
-          r = subprocess.run([sys.executable, SCRIPT, tmp], capture_output=True,
+        r = subprocess.run([sys.executable, SCRIPT, tmp], capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
         print(r.stdout.strip())
         if r.returncode != 0:
@@ -47,21 +48,21 @@ def main():
         lst = open(os.path.join(lcm, "mt65xx_lcm_list.c")).read()
         drv = open(os.path.join(lcm, "nt35523_fhd_vdo_boe",
                                 "nt35523_fhd_vdo_boe.c")).read()
-          checks = {
+        checks = {
             ".config 选中 BOE": 'CONFIG_CUSTOM_KERNEL_LCM="nt35523_fhd_vdo_boe"' in cfg,
             "extern 已插入": "extern LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv;" in hdr,
             "注册项已插入": "&nt35523_fhd_vdo_boe_lcm_drv," in lst,
-              "原厂驱动已复制": len(drv) > 20000 and
-                              "LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv" in drv,
-              "双面板表在驱动里": ("lcm_init_gpio0_setting" in drv and
-                                "lcm_init_gpio1_setting" in drv),
-              "上下电与休眠回调": ("lcm_vgp_supply_enable" in drv and
-                                "lcm_suspend_setting" in drv and
-                                "lcm_resume" in drv),
-              "platform probe": ("mediatek,nt35523_fhd" in drv and
-                              "platform_driver_register" in drv),
-              "Makefile 已复制": os.path.isfile(os.path.join(lcm, "nt35523_fhd_vdo_boe", "Makefile")),
-          }
+            "原厂驱动已复制": len(drv) > 20000 and
+                            "LCM_DRIVER nt35523_fhd_vdo_boe_lcm_drv" in drv,
+            "双面板表在驱动里": ("lcm_init_gpio0_setting" in drv and
+                              "lcm_init_gpio1_setting" in drv),
+            "上下电与休眠回调": ("lcm_vgp_supply_enable" in drv and
+                              "lcm_suspend_setting" in drv and
+                              "lcm_resume" in drv),
+            "platform probe": ("mediatek,nt35523_fhd" in drv and
+                            "platform_driver_register" in drv),
+            "Makefile 已复制": os.path.isfile(os.path.join(lcm, "nt35523_fhd_vdo_boe", "Makefile")),
+        }
         ok = True
         for k, v in checks.items():
             print(("  [ok]   " if v else "  [FAIL] ") + k)
