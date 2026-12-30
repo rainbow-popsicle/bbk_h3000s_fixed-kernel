@@ -123,9 +123,20 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 			ret = QLSPI_Trigger_Intr();
 			pr_info("ql_voice write4 trigger: ret=%d\n", ret);
 			if (ret == QL_STATUS_OK) {
-				qlvoice_poll_until = jiffies + msecs_to_jiffies(2000);
-				schedule_delayed_work(&qlvoice_poll_work,
-						      msecs_to_jiffies(20));
+				u32 ia[2] = { 0, 0 };
+				int tries;
+
+				for (tries = 0; tries < 50; tries++) {
+					msleep(20);
+					if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+							     (uint8_t *)ia, 8) == QL_STATUS_OK &&
+					    ia[1] != ia[0])
+						break;
+				}
+				pr_info("ql_voice postwrite poll: tries=%d ring=%u/%u\n",
+					tries, ia[0], ia[1]);
+				if (ia[1] != ia[0])
+					qlvoice_process_event(NULL);
 			}
 			if (ret != QL_STATUS_OK)
 				return -EFAULT;
@@ -150,9 +161,20 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 		pr_info("ql_voice writebuf trigger: ret=%d\n", ret);
 		if (ret != QL_STATUS_OK)
 			return -EFAULT;
-		qlvoice_poll_until = jiffies + msecs_to_jiffies(2000);
-		schedule_delayed_work(&qlvoice_poll_work,
-				      msecs_to_jiffies(20));
+		{
+			u32 ia[2] = { 0, 0 };
+			int tries;
+
+			for (tries = 0; tries < 50; tries++) {
+				msleep(20);
+				if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+						     (uint8_t *)ia, 8) == QL_STATUS_OK &&
+				    ia[1] != ia[0])
+					break;
+			}
+			if (ia[1] != ia[0])
+				qlvoice_process_event(NULL);
+		}
 	}
 	return 0;
 }
