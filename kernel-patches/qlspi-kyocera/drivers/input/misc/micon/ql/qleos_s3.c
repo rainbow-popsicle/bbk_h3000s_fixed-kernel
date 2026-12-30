@@ -1802,11 +1802,19 @@ static int __init qleos_s3_init(void)
 	/* allocate 1k memory for resoponse */
 	//hc.response = kmalloc(1024, GFP_KERNEL);
 
-	if(QLSPI_Register_Isr(qleos_s3_isr) != QL_STATUS_OK) {
-		QLEOS_ERR("failed to register sensor test callback\n");
-		retval = -1;
-		goto free_queue;
-	}
+	/*
+	 * h3000s: do NOT register the Kyocera sensor ISR.
+	 *
+	 * The stock 3.18.35 kernel registers only the ql_voice ISR
+	 * (process_voice_event).  Kyocera's qleos_s3_isr handles voice IRQs by
+	 * trying send_erase_interrupt_factor_command(), which polls the IRQ
+	 * GPIO for up to 1000 ms before failing with EIF error.  Since QLSPI
+	 * invokes handlers sequentially this delays qlvoice_process_event past
+	 * libqlvoicecontrol's ~2 s ACK window, so every command times out.
+	 *
+	 * Keep the sensor char-device and workqueues, but leave the ISR array
+	 * to ql_voice.
+	 */
 
 	//retval = qleos_s3_create_sysfs();
 	if (retval) {
