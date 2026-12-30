@@ -207,7 +207,14 @@ static QL_Status qlvoice_process_event(void *data)
 	}
 
 	/* Stock advances the read index to the captured write index. */
-	QLSPI_Write_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)&tail, 4);
+	ret = QLSPI_Write_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)&tail, 4);
+	if (qlvoice_isr_count <= 40) {
+		u32 check = 0xdeadbeef;
+		int ret2 = QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+					    (uint8_t *)&check, 4);
+		pr_info("ql_voice isr ack: tail=%u write_ret=%d readback_ret=%d check=%08x\n",
+			tail, ret, ret2, check);
+	}
 	return QL_STATUS_OK;
 }
 
