@@ -126,7 +126,7 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 				u32 ia[2] = { 0, 0 };
 				int tries;
 
-				for (tries = 0; tries < 50; tries++) {
+				for (tries = 0; tries < 60; tries++) {
 					msleep(20);
 					if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
 							     (uint8_t *)ia, 8) == QL_STATUS_OK &&
@@ -165,7 +165,7 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 			u32 ia[2] = { 0, 0 };
 			int tries;
 
-			for (tries = 0; tries < 50; tries++) {
+			for (tries = 0; tries < 60; tries++) {
 				msleep(20);
 				if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
 						     (uint8_t *)ia, 8) == QL_STATUS_OK &&
