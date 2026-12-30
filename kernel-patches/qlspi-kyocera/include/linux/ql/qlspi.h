@@ -66,4 +66,5 @@ int shub_ahb_write(uint32_t addr, uint8_t *buf, unsigned int sz);
 int shub_ahb_read(unsigned int addr, u8 *readBuf, unsigned int size);
 int shub_ahb_read_dma(uint32_t addr, uint8_t *buf, unsigned int sz);
 void handle_shub_ahb_status(int status);
+void clear_intr_sts_s3(void);
 #endif	/* __QL_SPI_H__ */
