@@ -18,6 +18,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/errno.h>
+#include <linux/delay.h>
 #include <linux/string.h>
 #include <linux/ql/qlspi.h>
 
@@ -100,9 +101,28 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 		pr_info("ql_voice write4: ret=%d\n", ret);
 		if (ret != QL_STATUS_OK)
 			return -EFAULT;
+		{
+			u32 rb = 0, idx_a[2] = { 0, 0 };
+			int rr = QLSPI_Read_S3_Mem(cmd.addr, (uint8_t *)&rb, 4);
+			int ri = QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+						  (uint8_t *)idx_a, 8);
+			pr_info("ql_voice write4 verify: cur=%08x readret=%d ring=%u/%u ringret=%d\n",
+				rb, rr, idx_a[0], idx_a[1], ri);
+		}
 		if (cmd.flag) {
 			ret = QLSPI_Trigger_Intr();
 			pr_info("ql_voice write4 trigger: ret=%d\n", ret);
+			if (ret == QL_STATUS_OK) {
+				u32 ia[2] = { 0, 0 }, ib[2] = { 0, 0 };
+				msleep(50);
+				QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+						 (uint8_t *)ia, 8);
+				msleep(200);
+				QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
+						 (uint8_t *)ib, 8);
+				pr_info("ql_voice postwrite ring: 50ms=%u/%u 250ms=%u/%u\n",
+					ia[0], ia[1], ib[0], ib[1]);
+			}
 			if (ret != QL_STATUS_OK)
 				return -EFAULT;
 		}
