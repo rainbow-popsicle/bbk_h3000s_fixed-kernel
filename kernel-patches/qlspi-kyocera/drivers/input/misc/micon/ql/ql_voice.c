@@ -161,7 +161,7 @@ static QL_Status qlvoice_process_event(void *data)
 {
 	u32 idx[2];
 	u32 ev[2 * QL_VOICE_RING_SLOTS];
-	u32 head, tail, count, i, slot;
+	u32 head, tail, count, i;
 	int ret;
 
 	if (!qlvoice_input)
@@ -200,15 +200,14 @@ static QL_Status qlvoice_process_event(void *data)
 
 	/* Stock acknowledges the ring before emitting input events. */
 	QLSPI_Write_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)&tail, 4);
+	pr_info("ql_voice isr: head=%u tail=%u count=%u first=%08x\n",
+		head, tail, count, ev[0]);
 
 	for (i = 0; i < count; i++) {
-		slot = head + i;
-		if (slot >= QL_VOICE_RING_SLOTS)
-			slot -= QL_VOICE_RING_SLOTS;
 		input_event(qlvoice_input, EV_REL, 9, 0);
 		input_event(qlvoice_input, EV_REL, 10, 0);
-		input_event(qlvoice_input, EV_REL, 0, (int)ev[slot * 2]);
-		input_event(qlvoice_input, EV_REL, 1, (int)ev[slot * 2 + 1]);
+		input_event(qlvoice_input, EV_REL, 0, (int)ev[i * 2]);
+		input_event(qlvoice_input, EV_REL, 1, (int)ev[i * 2 + 1]);
 		input_event(qlvoice_input, EV_SYN, SYN_REPORT, 0);
 	}
 
