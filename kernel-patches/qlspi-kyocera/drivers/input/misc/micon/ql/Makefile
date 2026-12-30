@@ -26,5 +26,6 @@ obj-y					+= qlspi_linux_plat.o
 obj-y					+= qltrace_linux.o
 obj-y					+= qleos_s3.o
 obj-y					+= qleos_common.o
+obj-y					+= ql_voice.o
 obj-$(CONFIG_QLPOWER) 	+= qlpower.o
 obj-$(CONFIG_QLPINCTRL) += qlpinctrl.o
