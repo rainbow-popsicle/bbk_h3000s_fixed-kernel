@@ -18,10 +18,6 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/errno.h>
-#include <linux/delay.h>
-#include <linux/workqueue.h>
-#include <linux/mutex.h>
-#include <linux/jiffies.h>
 #include <linux/string.h>
 #include <linux/ql/qlspi.h>
 
@@ -47,15 +43,8 @@ static struct class *qlvoice_class;
 static struct device *qlvoice_dev;
 static struct input_dev *qlvoice_input;
 static int qlvoice_opened;
-static unsigned int qlvoice_isr_count;
-static unsigned int qlvoice_write_enter_count;
-static unsigned long qlvoice_poll_until;
-static struct delayed_work qlvoice_poll_work;
-static DEFINE_MUTEX(qlvoice_event_lock);
 
-static QL_Status qlvoice_process_event_locked(void *data);
 static QL_Status qlvoice_process_event(void *data);
-static void qlvoice_poll_work_func(struct work_struct *work);
 
 static int qlvoice_open(struct inode *inode, struct file *file)
 {
@@ -83,10 +72,6 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 	void *tmp;
 	int ret;
 
-	qlvoice_write_enter_count++;
-	if (qlvoice_write_enter_count <= 80)
-		pr_info("ql_voice write entry #%u: count=%zu\n",
-			qlvoice_write_enter_count, count);
 	if (count < sizeof(cmd)) {
 		pr_err("ql_voice write: short command %zu\n", count);
 		return -EFAULT;
@@ -95,9 +80,6 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 		pr_err("ql_voice write: copy_from_user header failed\n");
 		return -EFAULT;
 	}
-	pr_info("ql_voice write: count=%zu magic=%08x op=%u addr=%08x len=%u flag=%u value=%08x\n",
-		count, cmd.magic, cmd.op, cmd.addr, cmd.len, cmd.flag, cmd.value);
-
 	if (cmd.magic != QL_VOICE_WRITE_MAGIC)
 		return -EFAULT;
 	if (cmd.len == 0)
@@ -108,36 +90,10 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 	if (count == sizeof(cmd)) {
 		/* 24-byte command: value is carried in the header. */
 		ret = QLSPI_Write_S3_Mem(cmd.addr, (uint8_t *)&cmd.value, 4);
-		pr_info("ql_voice write4: ret=%d\n", ret);
 		if (ret != QL_STATUS_OK)
 			return -EFAULT;
-		{
-			u32 rb = 0, idx_a[2] = { 0, 0 };
-			int rr = QLSPI_Read_S3_Mem(cmd.addr, (uint8_t *)&rb, 4);
-			int ri = QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-						  (uint8_t *)idx_a, 8);
-			pr_info("ql_voice write4 verify: cur=%08x readret=%d ring=%u/%u ringret=%d\n",
-				rb, rr, idx_a[0], idx_a[1], ri);
-		}
 		if (cmd.flag) {
 			ret = QLSPI_Trigger_Intr();
-			pr_info("ql_voice write4 trigger: ret=%d\n", ret);
-			if (ret == QL_STATUS_OK) {
-				u32 ia[2] = { 0, 0 };
-				int tries;
-
-				for (tries = 0; tries < 60; tries++) {
-					msleep(20);
-					if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-							     (uint8_t *)ia, 8) == QL_STATUS_OK &&
-					    ia[1] != ia[0])
-						break;
-				}
-				pr_info("ql_voice postwrite poll: tries=%d ring=%u/%u\n",
-					tries, ia[0], ia[1]);
-				if (ia[1] != ia[0])
-					qlvoice_process_event(NULL);
-			}
 			if (ret != QL_STATUS_OK)
 				return -EFAULT;
 		}
@@ -152,29 +108,13 @@ static ssize_t qlvoice_write(struct file *file, const char __user *buf,
 		return -EFAULT;
 	}
 	ret = QLSPI_Write_S3_Mem(cmd.addr, tmp, cmd.len);
-	pr_info("ql_voice writebuf: ret=%d\n", ret);
 	kfree(tmp);
 	if (ret != QL_STATUS_OK)
 		return -EFAULT;
 	if (cmd.flag) {
 		ret = QLSPI_Trigger_Intr();
-		pr_info("ql_voice writebuf trigger: ret=%d\n", ret);
 		if (ret != QL_STATUS_OK)
 			return -EFAULT;
-		{
-			u32 ia[2] = { 0, 0 };
-			int tries;
-
-			for (tries = 0; tries < 60; tries++) {
-				msleep(20);
-				if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-						     (uint8_t *)ia, 8) == QL_STATUS_OK &&
-				    ia[1] != ia[0])
-					break;
-			}
-			if (ia[1] != ia[0])
-				qlvoice_process_event(NULL);
-		}
 	}
 	return 0;
 }
@@ -204,8 +144,6 @@ static ssize_t qlvoice_read(struct file *file, char __user *buf,
 	if (!tmp)
 		return -EFAULT;
 	ret = QLSPI_Read_S3_Mem(cmd.addr, tmp, cmd.len);
-	pr_info("ql_voice read: count=%zu addr=%08x len=%u ret=%d\n",
-		count, cmd.addr, cmd.len, ret);
 	if (ret != QL_STATUS_OK) {
 		kfree(tmp);
 		return -EFAULT;
@@ -219,10 +157,10 @@ static ssize_t qlvoice_read(struct file *file, char __user *buf,
 	return 0;
 }
 
-static QL_Status qlvoice_process_event_locked(void *data)
+static QL_Status qlvoice_process_event(void *data)
 {
 	u32 idx[2];
-	u32 ev[2];
+	u32 ev[2 * QL_VOICE_RING_SLOTS];
 	u32 head, tail, count, i, slot;
 	int ret;
 
@@ -235,69 +173,46 @@ static QL_Status qlvoice_process_event_locked(void *data)
 
 	head = idx[0];
 	tail = idx[1];
-	qlvoice_isr_count++;
-	if (qlvoice_isr_count <= 40)
-		pr_info("ql_voice isr #%u: head=%u tail=%u\n",
-			qlvoice_isr_count, head, tail);
 	count = (tail >= head) ? (tail - head) :
 				 (tail + QL_VOICE_RING_SLOTS - head);
 	if (count < 1 || count > QL_VOICE_RING_SLOTS - 1)
 		return QL_STATUS_OK;
 
+	/* Batch-read the ring slots (stock uses 1 read, or 2 when wrapping). */
+	if (head + count <= QL_VOICE_RING_SLOTS) {
+		ret = QLSPI_Read_S3_Mem(QL_VOICE_EVENTS_ADDR + head * 8,
+					(uint8_t *)ev, count * 8);
+		if (ret != QL_STATUS_OK)
+			return QL_STATUS_OK;
+	} else {
+		u32 first = QL_VOICE_RING_SLOTS - head;
+
+		ret = QLSPI_Read_S3_Mem(QL_VOICE_EVENTS_ADDR + head * 8,
+					(uint8_t *)ev, first * 8);
+		if (ret != QL_STATUS_OK)
+			return QL_STATUS_OK;
+		ret = QLSPI_Read_S3_Mem(QL_VOICE_EVENTS_ADDR,
+					(uint8_t *)(ev + first * 2),
+					(count - first) * 8);
+		if (ret != QL_STATUS_OK)
+			return QL_STATUS_OK;
+	}
+
+	/* Stock acknowledges the ring before emitting input events. */
+	QLSPI_Write_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)&tail, 4);
+
 	for (i = 0; i < count; i++) {
 		slot = head + i;
 		if (slot >= QL_VOICE_RING_SLOTS)
 			slot -= QL_VOICE_RING_SLOTS;
-		ret = QLSPI_Read_S3_Mem(QL_VOICE_EVENTS_ADDR + slot * 8,
-					(uint8_t *)ev, 8);
-		if (ret != QL_STATUS_OK)
-			break;
-		if (qlvoice_isr_count <= 40)
-			pr_info("ql_voice isr evt slot=%u: %08x %08x\n",
-				slot, ev[0], ev[1]);
 		input_event(qlvoice_input, EV_REL, 9, 0);
 		input_event(qlvoice_input, EV_REL, 10, 0);
-		input_event(qlvoice_input, EV_REL, 0, (int)ev[0]);
-		input_event(qlvoice_input, EV_REL, 1, (int)ev[1]);
+		input_event(qlvoice_input, EV_REL, 0, (int)ev[slot * 2]);
+		input_event(qlvoice_input, EV_REL, 1, (int)ev[slot * 2 + 1]);
 		input_event(qlvoice_input, EV_SYN, SYN_REPORT, 0);
 	}
 
-	/* Stock advances the read index to the captured write index. */
-	ret = QLSPI_Write_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)&tail, 4);
-	if (qlvoice_isr_count <= 40) {
-		u32 check = 0xdeadbeef;
-		int ret2 = QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR,
-					    (uint8_t *)&check, 4);
-		pr_info("ql_voice isr ack: tail=%u write_ret=%d readback_ret=%d check=%08x\n",
-			tail, ret, ret2, check);
-	}
 	return QL_STATUS_OK;
-}
-
-static QL_Status qlvoice_process_event(void *data)
-{
-	QL_Status ret;
-
-	mutex_lock(&qlvoice_event_lock);
-	ret = qlvoice_process_event_locked(data);
-	mutex_unlock(&qlvoice_event_lock);
-	return ret;
-}
-
-static void qlvoice_poll_work_func(struct work_struct *work)
-{
-	u32 idx[2];
-
-	if (time_after(jiffies, qlvoice_poll_until))
-		return;
-	if (QLSPI_Read_S3_Mem(QL_VOICE_RING_ADDR, (uint8_t *)idx, 8) ==
-	    QL_STATUS_OK && idx[1] != idx[0]) {
-		pr_info("ql_voice pollwork: head=%u tail=%u\n", idx[0], idx[1]);
-		qlvoice_process_event(NULL);
-	}
-	if (time_before(jiffies, qlvoice_poll_until))
-		schedule_delayed_work(&qlvoice_poll_work,
-				      msecs_to_jiffies(20));
 }
 
 static const struct file_operations qlvoice_fops = {
@@ -363,7 +278,6 @@ static int __init qlvoice_init(void)
 		return ret;
 	}
 
-	INIT_DELAYED_WORK(&qlvoice_poll_work, qlvoice_poll_work_func);
 	ret = QLSPI_Register_Isr(qlvoice_process_event);
 	if (ret != QL_STATUS_OK) {
 		pr_err("ql_voice: QLSPI_Register_Isr failed %d\n", ret);

@@ -2518,29 +2518,30 @@ int reg_isr(struct SPIDEV_DATA *spi_priv)
 
 	QLSPI_DBG("Start\n");
 
-	//retval = request_irq(spi_priv->spi->irq, spi_slave_isr,IRQF_TRIGGER_RISING|IRQF_NO_THREAD ,"ql_irq", spi_priv);
-	retval = request_any_context_irq(spi_priv->spi->irq, spi_slave_isr,IRQF_TRIGGER_RISING|IRQF_NO_THREAD ,"ql_irq", spi_priv);
-
-    if (retval < 0) {
-        QLSPI_ERR("Request IRQ %d Fail\n", spi_priv->spi->irq);
-		return retval;
-    }
-
 #ifdef USE_OWN_WQ
-
-	ql_wq= alloc_workqueue("qlspi_wq", WQ_HIGHPRI | WQ_UNBOUND |
-							WQ_MEM_RECLAIM, 1);
-	if (!ql_wq) {
-		retval = -ENOMEM;
-		free_irq(spi_priv->spi->irq,spi_priv);
-	}
-
+	ql_wq = alloc_workqueue("qlspi_wq", WQ_HIGHPRI | WQ_UNBOUND |
+					WQ_MEM_RECLAIM, 1);
+	if (!ql_wq)
+		return -ENOMEM;
 #endif
 
 	INIT_WORK(&spi_priv->work, s3_intr_work);
 
+	/* Match stock 3.18.35: threaded rising-edge IRQ with IRQF_ONESHOT. */
+	retval = request_threaded_irq(spi_priv->spi->irq, NULL, spi_slave_isr,
+				IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+				"ql_irq", spi_priv);
+	if (retval < 0) {
+		QLSPI_ERR("Request IRQ %d Fail\n", spi_priv->spi->irq);
+#ifdef USE_OWN_WQ
+		destroy_workqueue(ql_wq);
+		ql_wq = NULL;
+#endif
+		return retval;
+	}
+
 	QLSPI_DBG("End\n");
-	return retval;
+	return 0;
 
 }
 

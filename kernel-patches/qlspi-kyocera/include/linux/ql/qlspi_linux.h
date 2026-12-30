@@ -38,8 +38,8 @@
 /* Combine DMA addr reg write and DMA burst size0 reg write to single SPI transaction */
 #define	OPT_AHB_READ
 
-/* Spurious interrupt check enable/disable*/
-//#define	CHK_SPURIOUS_INTR
+/* Spurious interrupt check enable/disable (stock checks SW_INTR_2_REG before handler) */
+#define	CHK_SPURIOUS_INTR
 
 /* Enable SW_INTR1 with GPIO instead of SW_INTR_1 REG*/
 // h3000s: DTS has no qlspi,irq-out-gpio; use SW_INTR_1 register path instead
