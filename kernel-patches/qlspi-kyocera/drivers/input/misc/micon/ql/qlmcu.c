@@ -458,171 +458,94 @@ QL_Status QLFAB_FW_Write (unsigned char *fw_raw_data, uint32_t size)
 	return QL_STATUS_OK;
 }
 #endif //FABRIC_LOADER
-QL_Status QLM4_Fw_Download (unsigned char *m4_fw_raw_data, uint32_t size)
+/*
+ * h3000s stock 3.18.35 QLM4_Fw_Download (0xffffffc00068a940) format:
+ *   "#<word_count> <IAR build text>\n" + <word_count*4 bytes> + <crc32_be u32>
+ *
+ * The stock parser reads only the first number, skips the rest of that line,
+ * writes the data to 0x20000000 in 128-byte chunks, then reads the firmware
+ * back and compares crc32_be(0xffffffff, data, fw_size) with the trailing u32.
+ *
+ * Kyocera 3.18.71 instead expects "#<words> <num_sections>\n" plus section
+ * tables/footer, so it rejects this h3000s Shub.bin with "Invalid data".
+ * Keep the raw (no '#') path as the stock loader does.
+ */
+QL_Status QLM4_Fw_Download(unsigned char *m4_fw_raw_data, uint32_t size)
 {
-	uint8_t *raw_addr = NULL;
-	uint8_t buf[10];
-	uint32_t fw_size = 0, num_sections = 0;
-	uint8_t header[10*4];
-	uint8_t footer[(10*8)+4];
-	uint8_t container[10*12];
-	uint8_t *dummy;
+	uint8_t *raw_addr = (uint8_t *)m4_fw_raw_data;
+	uint8_t *end;
+	uint8_t buf[12];
+	uint32_t fw_size = 0;
 	int i;
-#ifdef CRC_CHECK
-	int ql_status = QL_STATUS_OK;
 	section_info section;
-#endif
+	uint32_t off, chunk;
 
 	QL_TRACE_MCU_DEBUG("Start\n");
-
-	/*This M4 binary may have Header or not.
-	*
-	* 1st byte = '#', then it has CRC Header.
-	*
-	*
-	* If you found '#' then take the binary size in Words. CRC will be stored after that many bytes.
-	*
-	*
-	*/
-	raw_addr = (uint8_t *)m4_fw_raw_data;
+	if (!m4_fw_raw_data || !size) {
+		QL_TRACE_MCU_ERROR("Invalid data\n");
+		return QL_STATUS_ERROR;
+	}
+	end = raw_addr + size;
 
 	if (*raw_addr == '#') {
-		QL_TRACE_MCU_DEBUG("M4 has CRC Header ('#' Detected)\n");
 		m4_has_crc_header = true;
-	} else {
-		QL_TRACE_MCU_DEBUG("M4 Doesn't have CRC Header('#' Not Detected)\n");
-		m4_has_crc_header = false;
-	}
-
-	if(m4_has_crc_header == true) {
-		while(*(raw_addr++) != '#');	// raw_addr is now at character after #
-
-		/* Reading Binary Size */
-		for(i=0; *(raw_addr) !=' '; raw_addr++) {
-			buf[i++] = *raw_addr;
-		}
-		buf[i] = '\0';
-
-		/* convert string to uint32 */
-		if (kstrtouint(buf, 0, &fw_size)) {
-			QL_TRACE_MCU_ERROR("Invalid data\n");
-			return QL_STATUS_ERROR;
-		}
-
-		fw_size *= 4;		//converting word into bytes
-
-		m4_bin_size = fw_size;
-
-		/* Reading Number of Section */
 		raw_addr++;
 		memset(buf, 0, sizeof(buf));
-		for(i=0; *(raw_addr) !=' '; raw_addr++) {
-			buf[i++] = *raw_addr;
-		}
-		buf[i] = '\0';
-
-		/* convert string to uint32 */
-		if (kstrtouint(buf, 0, &num_sections)) {
-			QL_TRACE_MCU_ERROR("Invalid data\n");
+		for (i = 0; i < (int)sizeof(buf) - 1 &&
+			    raw_addr < end && *raw_addr != ' ' &&
+			    *raw_addr != '\n'; i++)
+			buf[i] = *raw_addr++;
+		if (kstrtouint(buf, 0, &fw_size) || fw_size == 0) {
+			QL_TRACE_MCU_ERROR("Invalid legacy IAR header size\n");
 			return QL_STATUS_ERROR;
 		}
-		QL_TRACE_MCU_DEBUG("Number of Sections in M4 = %d \n", num_sections);
+		fw_size *= 4;
+		m4_bin_size = fw_size;
 
-		while(*(raw_addr++) != '\n');	// raw_addr is now at character after \n
+		/* The rest of the first line is IAR build text, not sections. */
+		while (raw_addr < end && *raw_addr != '\n')
+			raw_addr++;
+		if (raw_addr >= end) {
+			QL_TRACE_MCU_ERROR("Invalid legacy IAR header newline\n");
+			return QL_STATUS_ERROR;
+		}
+		raw_addr++; /* first byte of the M4 image */
 
-		/* Copy Each Sections Size to header array */
-		memcpy(header, raw_addr, num_sections*4);
-		//raw_addr += (num_sections*4);
-
-		/* Copy Binary's CRC, Each Section's CRC and Address to Footer array */
-		memcpy(footer, (raw_addr + fw_size), 4+(8*num_sections));
+		if ((uint32_t)(end - raw_addr) < fw_size + 4) {
+			QL_TRACE_MCU_ERROR("Legacy M4 truncated: size=%u left=%u\n",
+					   fw_size, (uint32_t)(end - raw_addr));
+			return QL_STATUS_ERROR;
+		}
 	} else {
-
+		m4_has_crc_header = false;
 		fw_size = size;
 		m4_bin_size = size;
 	}
 
-#ifdef FABRIC_LOADER
-	if (atomic_read(&is_fabric_load) == true) {
-		
-		/*Flash the FPGA Programmer firmware to S3 mem*/
-		if(QL_STATUS_OK != QLSPI_Write_S3_Mem( FABRIC_PROG_FW_DEST_ADDR, (uint8_t *)raw_addr + (num_sections*4), fw_size)) {
-			QL_TRACE_MCU_ERROR("Load of FPGA Prog Firwmare in S3 Memory Failed \n");
-			return QL_STATUS_ERROR;
-		}
-
-	} else 
-#endif	//#ifdef FABRIC_LOADER
-	{
-
-		/*Flash the M4 firmware to S3 mem*/
-		if(QL_STATUS_OK != QLSPI_Write_S3_Mem( BOOTL1_START_ADDR, (uint8_t *)raw_addr + (num_sections*4), fw_size)) {
-			QL_TRACE_MCU_ERROR("Load of M4 Firwmare in S3 Memory Failed \n");
+	/* Stock 3.18.35 load_fw_s3_mem() writes the old Shub in 128-byte chunks. */
+	for (off = 0; off < fw_size; off += chunk) {
+		chunk = fw_size - off;
+		if (chunk > 0x80)
+			chunk = 0x80;
+		if (QLSPI_Write_S3_Mem(BOOTL1_START_ADDR + off,
+				       raw_addr + off, chunk) != QL_STATUS_OK) {
+			QL_TRACE_MCU_ERROR("Load of M4 firmware failed at %u\n", off);
 			return QL_STATUS_ERROR;
 		}
 	}
 
-#if 0
-	QL_TRACE_MCU_DEBUG(" 1st Section's Address = %p\n",give_me(SEC_ADDRESS, footer, 1));
-	QL_TRACE_MCU_DEBUG(" 1st Section's CRC = %p\n",give_me(SEC_CRC, footer, 1));
-	QL_TRACE_MCU_DEBUG(" 1st Section's Size = %p\n",give_me(SEC_SIZE, header, 1));
-	QL_TRACE_MCU_DEBUG(" 2nd Section's Address = %p\n",give_me(SEC_ADDRESS, footer, 2));
-	QL_TRACE_MCU_DEBUG(" 2nd Section's CRC = %p\n",give_me(SEC_CRC, footer, 2));
-	QL_TRACE_MCU_DEBUG(" 2nd Section's Size = %p\n",give_me(SEC_SIZE, header, 2));
-#endif
-	dummy = container;
-
-	*(uint32_t*) (dummy) = num_sections;
-	dummy += 4;
-
-	for(i=0; i<num_sections; i++) {
-		*(uint32_t*)(dummy + 0) = give_me(SEC_ADDRESS, footer, i+1);
-		*(uint32_t*)(dummy + 4) = give_me(SEC_SIZE, header, i+1);
-		*(uint32_t*)(dummy + 8) = give_me(SEC_CRC, footer, i+1);
-#if 1		
-		QL_TRACE_MCU_DEBUG(" Section %d Address = %d\n", i+1, *(uint32_t*)(dummy + 0));
-		QL_TRACE_MCU_DEBUG(" Section %d Size = %d\n", i+1, *(uint32_t*)(dummy + 4));
-		QL_TRACE_MCU_DEBUG(" Section %d CRC = %d\n", i+1, *(uint32_t*)(dummy + 8));
-#endif
-
-#ifdef CRC_CHECK
-		section.addr = *(uint32_t*)(dummy + 0);
-		section.size = *(uint32_t*)(dummy + 4);
-		section.crc = *(uint32_t*)(dummy + 8);
-
-		if (section.size != 0){
-			//ql_status = calculate_verify_crc(&section);
-			if (ql_status != QL_STATUS_OK)
-			{
-#ifdef FABRIC_LOADER
-				if (atomic_read(&is_fabric_load) == true) {
-					QL_TRACE_MCU_ERROR(" CRC Verify of Fabric Prg (M4) Bin Failed...\n");
-				}
-				else
-#endif
-				{
-					QL_TRACE_MCU_ERROR(" CRC Verify of M4 Bin Failed...\n");
-				}
-				return QL_STATUS_ERROR;
-			}
-		}
-#endif
-		dummy += 12;
-
-	}
-
-#ifdef FABRIC_LOADER
-	if (atomic_read(&is_fabric_load) != true)
-#endif	//#ifdef FABRIC_LOADER
-	{
-		if((QLSPI_Write_S3_Mem(M4_CRC_ADDR, container, 4+(num_sections*12))) != QL_STATUS_OK) {
-			QL_TRACE_MCU_ERROR("Failure in Writing CRC to M4 \n");
+	if (m4_has_crc_header) {
+		section.addr = BOOTL1_START_ADDR;
+		section.size = fw_size;
+		section.crc = *(uint32_t *)(raw_addr + fw_size);
+		m4_crc = section.crc;
+		if (calculate_verify_crc(&section) != QL_STATUS_OK) {
+			QL_TRACE_MCU_ERROR("Legacy M4 CRC check failed\n");
 			return QL_STATUS_ERROR;
 		}
 	}
 
 	QL_TRACE_MCU_DEBUG("End\n");
-
 	return QL_STATUS_OK;
 }
 
