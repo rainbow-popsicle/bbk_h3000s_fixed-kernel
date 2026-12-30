@@ -233,10 +233,10 @@ static QL_Status qlvoice_process_event_locked(void *data)
 		if (qlvoice_isr_count <= 40)
 			pr_info("ql_voice isr evt slot=%u: %08x %08x\n",
 				slot, ev[0], ev[1]);
-		input_event(qlvoice_input, EV_ABS, 9, 0);
-		input_event(qlvoice_input, EV_ABS, 10, 0);
-		input_event(qlvoice_input, EV_ABS, 0, (int)ev[0]);
-		input_event(qlvoice_input, EV_ABS, 1, (int)ev[1]);
+		input_event(qlvoice_input, EV_REL, 9, 0);
+		input_event(qlvoice_input, EV_REL, 10, 0);
+		input_event(qlvoice_input, EV_REL, 0, (int)ev[0]);
+		input_event(qlvoice_input, EV_REL, 1, (int)ev[1]);
 		input_event(qlvoice_input, EV_SYN, SYN_REPORT, 0);
 	}
 
@@ -324,10 +324,10 @@ static int __init qlvoice_init(void)
 		return -ENOMEM;
 	}
 	qlvoice_input->name = "qls3voice_event";
-	input_set_capability(qlvoice_input, EV_ABS, 0);
-	input_set_capability(qlvoice_input, EV_ABS, 1);
-	input_set_capability(qlvoice_input, EV_ABS, 9);
-	input_set_capability(qlvoice_input, EV_ABS, 10);
+	input_set_capability(qlvoice_input, EV_REL, 0);
+	input_set_capability(qlvoice_input, EV_REL, 1);
+	input_set_capability(qlvoice_input, EV_REL, 9);
+	input_set_capability(qlvoice_input, EV_REL, 10);
 	input_set_capability(qlvoice_input, EV_KEY, QL_VOICE_KEY_CODE);
 
 	ret = input_register_device(qlvoice_input);
