@@ -1,22 +1,19 @@
-# h3000s 内置麦克风修复交接文档（QuickLogic EOS S3 / ql_voice）
+# h3000s 内置麦克风修复交接文档（已归档）
 
-> 更新时间：2026-12-30 23:14（Asia/Shanghai）
-> 目标状态：**已完成**。冷启动 → 录音 → 播 1kHz 音 → 保存 WAV → 重启复测全部通过，真实声音已录到（RMS 69.45，1kHz 频谱峰明确）。
-> 设备当前 boot：**ql16**（`s3pro-kernel-289`，commit `13cc7567`）。完整结论见 `work/ql_mic_reports/REPORT_FINAL.md`。
-> 根因：`OPT_DIS_CLR_INT_STS` 导致 `SW_INTR_2_REG(0x40004850)` 不清 + `qlvoice_write` 同步轮询抢占 IRQ workqueue；已按 stock 3.18.35 对齐修复，/system 改动已固化进 `systemfix`（76 文件，commit `9e9e8a9f`）。
-
----
-
-## 0. 接手 AI 先看这里（TL;DR）
-
-- 工作区：`C:\Users\momei\Documents\deepseek-harness\default-workspace\s3pro-kernel`
-- 远端：`rainbow-popsicle/bbk_h3000s_fixed-kernel`，main 当前 **`24ee36019a386e318adb344c507a28d1218875d4`**（ql12）。
-- **ql12 CI 已完成**：run **`52763019883`**，success，artifact **`s3pro-kernel-285`**，artifact id **`18246517537`**。还没下载/刷。
-- 设备当前仍是 **ql11**：boot sha256 `6006daee723c724f92ae6a58282e7c4e25510a3b79de752da0c593fe869a776d`，`uname -r = 3.18.119+`，adb serial `0123456789ABCDEF`。
-- 现在最重要的问题：**ql11 开始录音时，库处于 `systemState=2 (STOPPED)`，`voicecmd=3` 被拒；改发 `voicecmd=14` → S3 命令 `0x07037774`，固件约 1.49s 内没把响应写进 ring → lib 超时**。
-- **ql12 的唯一改动**：把同步轮询从 `tries < 50` 增加到 `tries < 60`（约 1.8s）。**先下载/刷 ql12 → 唤醒 → 点录音测试**。
-- 如果 ql12 仍失败：重点查 `state=2` 的启动序列（可能需要重新 `InitializeVoiceSystem`、或不要用 boot 自动 STOP 把库留在 state2），以及硬 IRQ/轮询 pump 机制。
-- 目标未完成之前不要 mark complete。保留当前 goal active。
+> **最终状态：已完成（2026-12-31 归档）**
+>
+> - 最终验收报告：`work/ql_mic_reports/REPORT_FINAL.md`（冷启动 → 录音 → 播 1kHz 测试音 → 保存 WAV → 重启复测通过）
+> - 最终设备：**ql16** = `s3pro-kernel-289`；内核 commit `13cc7567ec5e176b02c99adf4aa72ace8f42a32b`；boot.img SHA256 `0c0b96fcb125d3d8162e8bfb2f87d6dab1195afbb796fe419ea05411d8fefee9`
+> - main（归档时）：`aca50a35d92bb49413efe86cc140347ff18a0206`
+> - `systemfix`：76 文件 36.1MB，`scripts/pack_systemfix.py --verify` 通过；8 个麦克风文件在 commit `9e9e8a9f67597a95d4152dc8225ba2e87d1bd829`
+> - 实测 WAV：`work/ql_mic_reports/final_e2e.wav`，17.757s / 44.1kHz / s16le mono，min -381 / max 1469 / **RMS 69.45**（此前数字静音约 RMS 21.9）；1kHz 测试音频谱峰明显
+> - 最终根因/修复：`OPT_DIS_CLR_INT_STS` 导致 `SW_INTR_2_REG(0x40004850)` 未清 → M4→AP 中断握手停滞；同时 `qlvoice_write` 同步 poll 抢占 IRQ workqueue。按 stock 对齐：恢复 `clear_intr_sts_s3()`、启用 `CHK_SPURIOUS_INTR`、threaded IRQ、批量读取 ring 并**先写回 head 再 emit input_event**
+> - 已知限制（不影响录音）：audio_effects 的 `pre_processing` 定义仍保持注释（取消注释会触发 Android 8.1 `AudioPolicyEffects::loadInputEffectConfigurations` 空指针崩溃），通话 AEC/NS 暂未启用；event6 仍由 qlvoice-fw.sh `chmod 0666` 兜底（HAL 服务无 input 组）；`/vendor/etc/audio_effects.xml` 解析失败 fallback 到 `.conf` 属 ROM 既有状态
+>
+> **下面的正文是 2026-12-30 22:03（ql12 阶段、修复尚未完成时）写的，已被 ql16 最终修复取代。**
+> 其中所有“目标未完成 / main=24ee360 / 设备=ql11 / 先刷 ql12 / state2 0x703 阻塞 / 下一步”等描述均为**当时状态，已过时**。
+> 当前结论请读 `work/ql_mic_reports/REPORT_FINAL.md`；最终 commit 链：`91df4afc` → `e215e0dc` → `420c4e72` → `13cc7567` → `9e9e8a9f` → `aca50a35`。
+> 本文档原始 22:03 版本保存在 git `aca50a35` 的 `HANDOFF_QLVOICE_MIC.md` 中。
 
 ---
 
