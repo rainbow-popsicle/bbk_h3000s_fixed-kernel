@@ -4,11 +4,10 @@
 >
 > - 最终验收报告：`work/ql_mic_reports/REPORT_FINAL.md`（冷启动 → 录音 → 播 1kHz 测试音 → 保存 WAV → 重启复测通过）
 > - 最终设备：**ql16** = `s3pro-kernel-289`；内核 commit `13cc7567ec5e176b02c99adf4aa72ace8f42a32b`；boot.img SHA256 `0c0b96fcb125d3d8162e8bfb2f87d6dab1195afbb796fe419ea05411d8fefee9`
-> - main（归档时）：`aca50a35d92bb49413efe86cc140347ff18a0206`
-> - `systemfix`：76 文件 36.1MB，`scripts/pack_systemfix.py --verify` 通过；8 个麦克风文件在 commit `9e9e8a9f67597a95d4152dc8225ba2e87d1bd829`
-> - 实测 WAV：`work/ql_mic_reports/final_e2e.wav`，17.757s / 44.1kHz / s16le mono，min -381 / max 1469 / **RMS 69.45**（此前数字静音约 RMS 21.9）；1kHz 测试音频谱峰明显
+> - main（归档时）：`aca50a35d92bb49413efe86cc140347ff18a0206`；**清理后（2026-12-31）**：systemfix **75 文件 37.4MB**（原 76；本清理 76→74，另有并行会话新增 `app/LineageRecorder/LineageRecorder.apk`），`scripts/pack_systemfix.py --verify` 通过；8 个麦克风文件中 `audio_effects.conf`×2 已回退移除，systemfix 内保留 6 个（wrapper、原厂 32 位 HAL、libqlvoicecontrol.so、audioserver.rc、qlvoice.rc、qlvoice-fw.sh）
+> - 实测 WAV：`work/ql_mic_reports/final_e2e.wav`，17.757s / 44.1kHz / s16le mono，min -381 / max 1469 / **RMS 69.45**（此前数字静音约 RMS 21.9）；注：`am start VIEW` 只拉起选择器，实际未播放 `tone1k.wav`，1kHz 并非主峰，真实判据为非静音（详见 `work/ql_mic_reports/REPORT_CLEANUP_L1_L2.md`）
 > - 最终根因/修复：`OPT_DIS_CLR_INT_STS` 导致 `SW_INTR_2_REG(0x40004850)` 未清 → M4→AP 中断握手停滞；同时 `qlvoice_write` 同步 poll 抢占 IRQ workqueue。按 stock 对齐：恢复 `clear_intr_sts_s3()`、启用 `CHK_SPURIOUS_INTR`、threaded IRQ、批量读取 ring 并**先写回 head 再 emit input_event**
-> - 已知限制（不影响录音）：audio_effects 的 `pre_processing` 定义仍保持注释（取消注释会触发 Android 8.1 `AudioPolicyEffects::loadInputEffectConfigurations` 空指针崩溃），通话 AEC/NS 暂未启用；event6 仍由 qlvoice-fw.sh `chmod 0666` 兜底（HAL 服务无 input 组）；`/vendor/etc/audio_effects.xml` 解析失败 fallback 到 `.conf` 属 ROM 既有状态
+> - 已知限制（不影响录音，2026-12-31 清理后状态）：`audio_effects.conf` 已恢复原厂并从 systemfix 移除（`pre_processing`/AEC/NS/AGC 未启用；取消注释会触发 Android 8.1 `AudioPolicyEffects::loadInputEffectConfigurations` 空指针）；event6 由 `qlvoice-fw.sh` 收窄为 `chown root:audio + chmod 0660`（HAL 服务仍无 input 组，但其主组为 audio(1005)，可正常打开 event6）；`/vendor/etc/audio_effects.xml` 解析失败 fallback 到 `.conf` 属 ROM 既有状态（未动）。清理详情见 `work/ql_mic_reports/REPORT_CLEANUP_L1_L2.md`
 >
 > **下面的正文是 2026-12-30 22:03（ql12 阶段、修复尚未完成时）写的，已被 ql16 最终修复取代。**
 > 其中所有“目标未完成 / main=24ee360 / 设备=ql11 / 先刷 ql12 / state2 0x703 阻塞 / 下一步”等描述均为**当时状态，已过时**。

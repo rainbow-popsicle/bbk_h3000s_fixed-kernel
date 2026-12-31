@@ -3,7 +3,7 @@ for d in /sys/class/input/event*; do
     if [ "$(cat $d/device/name 2>/dev/null)" = "qls3voice_event" ]; then
         dn=${d##*/}
         chown root:audio /dev/input/$dn
-        chmod 0666 /dev/input/$dn
+        chmod 0660 /dev/input/$dn
         echo "qlvoice-fw: chmod /dev/input/$dn" > /dev/kmsg
     fi
 done

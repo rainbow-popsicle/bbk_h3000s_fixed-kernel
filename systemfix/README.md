@@ -90,7 +90,15 @@ python scripts/pack_systemfix.py --pack
 - `vendor/lib/hw/audio.primary.mt8173_hw.so`：重命名保存的原厂 32 位 HAL
 - `lib/libqlvoicecontrol.so`：wrapper 硬编码依赖的 QuickLogic 语音库
 - `etc/init/audioserver.rc`：给 audioserver 增加 `input` 组
-- `etc/init/qlvoice.rc` + `bin/qlvoice-fw.sh`（755，`root:shell`）：开机固件下载重试、`/dev/input/eventN` chmod 0666、重启 audioserver
-- `vendor/etc/audio_effects.conf`、`etc/audio_effects.conf`：追加 `pre_processing` 块（定义保持注释；启用 AEC/NS/AGC 会导致 Android 8.1 `loadInputEffectConfigurations` 空指针崩溃，**不要取消注释**）
+- `etc/init/qlvoice.rc` + `bin/qlvoice-fw.sh`（755，`root:shell`）：开机固件下载重试、`/dev/input/eventN` chown root:audio + chmod 0660（HAL 与 audioserver 主组均为 audio(1005)，无需再放宽到 0666）、重启 audioserver
+- `audio_effects.conf`（`etc/` 与 `vendor/etc/`）：**已恢复原厂，不在 systemfix 内**；`pre_processing`/AEC/NS/AGC 未启用（尝试启用会触发 Android 8.1 `AudioPolicyEffects::loadInputEffectConfigurations` 空指针，非麦克风所需）。
 
 依赖内核侧 `ql_voice` + QLSPI 中断确认修复（`OPT_DIS_CLR_INT_STS` 取消、`clear_intr_sts_s3()` 恢复、threaded IRQ），见 `HANDOFF_QLVOICE_MIC.md` 与 `work/ql_mic_reports/`。
+
+---
+
+## LineageOS Recorder（2026-12-31 系统化）
+
+- `app/LineageRecorder/LineageRecorder.apk`：LineageOS Recorder 8.1.0（`org.lineageos.recorder`，versionCode 27，1,336,469B，MD5 `4d64762d1346ffc5bc43c7bb41622378`）。
+- 原来以用户应用装在 `/data/app/org.lineageos.recorder-.../base.apk`；从设备原样拉取后放进 systemfix 作为 `/system/app/LineageRecorder/LineageRecorder.apk`（644，root:root）预装。
+- 固化后 `pm path org.lineageos.recorder` 应显示 `/system/app/LineageRecorder/LineageRecorder.apk`，`dumpsys package` 的 pkgFlags 应含 `SYSTEM`。
