@@ -373,13 +373,17 @@ def main():
             "UINT32 GC2375MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);\n" % MARK
         )
         entries = (
-            "/* %s: H3000S sensor list entries */\n"
-            "#if defined(S5K3L6_MIPI_RAW)\n"
-            "\t{S5K3L6_SENSOR_ID, SENSOR_DRVNAME_S5K3L6_MIPI_RAW, S5K3L6_MIPI_RAW_SensorInit}\n"
-            "\t,\n"
-            "#endif\n"
+            "/* %s: H3000S sensor list entries. SP2509 MUST be first: the search\n"
+            " * powers each candidate socket up/down in list order and the SP2509\n"
+            " * boot MCU does not survive a fast power cycle (bring-up evidence:\n"
+            " * it only answers in the first, fresh power window). s5k3l6\n"
+            " * tolerates cycles, so it goes after. */\n"
             "#if defined(SP2509_MIPI_RAW)\n"
             "\t{SP2509MIPI_SENSOR_ID, SENSOR_DRVNAME_SP2509_MIPI_RAW, SP2509_MIPI_RAW_SensorInit}\n"
+            "\t,\n"
+            "#endif\n"
+            "#if defined(S5K3L6_MIPI_RAW)\n"
+            "\t{S5K3L6_SENSOR_ID, SENSOR_DRVNAME_S5K3L6_MIPI_RAW, S5K3L6_MIPI_RAW_SensorInit}\n"
             "\t,\n"
             "#endif\n"
             "#if defined(GC2375_MIPI_RAW)\n"
