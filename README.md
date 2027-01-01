@@ -116,15 +116,113 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ---
 
-## 其他内核修复（非用户直接感知，但必需）
+## 全部内核补丁
 
-| 修复 | 补丁 | 说明 |
+前面展开讲的是最直观的五项，其余补丁按子系统列在下面。这些都是 `scripts/patch_*.py`，`scripts/build.sh` 每次编译前会跑；带“诊断”字样的只加日志，不改行为。
+
+### 触摸、按键、外壳
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_gt911_touch.py` | 修 GT911 触摸的分辨率和校准矩阵（之前 Y 报负数，系统直接丢掉） |
+| `patch_gt911_keys.py` | 启用 GT911 的实体触摸键：返回 / 主页 / 多任务 |
+| `patch_gt911_gesture.py` | 熄屏双击唤醒（doze gesture） |
+| `patch_kpd_hall.py` | 霍尔皮套：合盖熄屏、开盖亮屏 |
+
+### 屏幕
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_boe_lcm.py` | 装原厂 NT35523 BOE 屏驱（H3000S 的双 DSI 面板驱动） |
+| `patch_display_boot_flicker.py` | 把 `primary_display_init` 的显示路径配置和 CMDQ 启动挪到 `disp_lcm_init` 之后，修开机第一屏花屏 |
+
+### 耳机、外放和 ACCDET
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_audio_extpa.py` | 恢复原厂外放功放使能；插耳机时不开外放 |
+| `patch_accdet_evsw.py` | ACCDET 上报 EV_SW，耳机插拔能被 WiredAccessoryManager 收到 |
+| `patch_accdet_eint_polarity.py` | 按 DTS 把 ACCDET 的 EINT 初始极性设成低有效，避免没插耳机也乱报 |
+| `patch_accdet_mic_debounce.py` | 恢复原厂耳机麦克风 debounce0 参数 |
+
+### 光感 / 距离传感器
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_sensors.py` | 打开 LIS3DH 加速度计和 CM36686 驱动 |
+| `patch_cm36686_i2c.py` | 补 `I2C_MASK_FLAG` / `I2C_WR_FLAG` / `I2C_RS_FLAG` 的兼容定义，让 cm36686 编得过 |
+| `patch_cm36686_dts.py` | DTS 里找不到 alsps 节点时保留静态配置，避免初始化失败 |
+| `patch_alsps_eint.py` | 修 EINT 配置，让光感/距离驱动能 probe 并收到中断 |
+| `patch_alsps_ap3220.py` | 按本机实际芯片 AP3220 改驱动（原厂内部名 ap3xx6） |
+| `patch_alsps_abs.py` | 光感 status/value 从 EV_REL 改回 EV_ABS，HAL 才认得 |
+
+### 电池 / 充电
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_battery_fgadc.py` | 让 MT6397 FGADC 驱动参与编译，修电池容量为 0% |
+| `patch_battery_soc.py` | 修 SOC 计算（原来把读库仑计的返回值直接当电量） |
+| `patch_battery_ever100.py` | 恢复原厂 ever_100 满电锁，修 99% 拔电掉到 70% |
+| `patch_battery_rtc.py` | 恢复 RTC 电量保存，修重启跳变、充不满 |
+| `patch_ever100_fullfix.py` | 充满时补置 `bat_full`，修 ever_100 锁失效 |
+| `patch_battery_meter_reset.py` | 恢复 `battery_meter_reset()`（原来被注成空函数），修满电卡 82% |
+| `patch_cv_4350.py` | 充电截止电压 4.2V → 4.35V（按电池规格） |
+| `patch_battery_qmax.py` | 电池容量改成真实值 7200mAh |
+| `patch_battery_ocv.py` | OCV/R 曲线换回 S3 Pro 原厂数据（之前借的是 p1v1 的） |
+| `patch_battery_temp_scale.py` | 电池温度换算成 power_supply 的 0.1°C 单位 |
+| `patch_battery_aging_helpers.py` | 补 `reset_parameter_car()` 定义，aging 打开后能编译 |
+| `patch_vindpm.py` | VINDPM 4.60V → 4.36V，修电脑 USB 口只给 100mA |
+| `patch_cappu_kpoc.py` | 从 cappu 移植关机充电支持：`/proc/cmdline` 打开时再取（让 init 能看到 `androidboot.mode=charger`），battery 探针时加 wake_lock |
+| `patch_offline_charge.py` | 修 boot ramdisk 的关机充电服务路径 `/sbin/healthd` → `/sbin/charger` |
+| `patch_fg_current_debug.py` | 临时诊断：把 FGADC 电流原始寄存器 (0x628) 和中间量打进日志，只加日志 |
+| `patch_dod_debug.py` | 临时诊断：在已执行的日志里补 DOD 全参数，只加日志 |
+
+### 视频硬解
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_vcodec_clk.py` | 给 MT8173 VPU 硬解补时钟，修 4K 播几秒就卡 / 黑屏 |
+| `patch_vcodec_irq.py` | 在 probe 阶段补 VDEC/VENC 中断号映射，让安全视频路径之外能正常收中断 |
+
+### 蓝牙
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_bt_bluez.py` | 把 STP 蓝牙通道切到 BlueZ(H4) 模式，让 8.1 的 H4Protocol 能处理数据 |
+| `patch_bt_h4_merge.py` | 修 MT6630 蓝牙 H4 分包问题（把被拆开的 HCI 包拼回去，去掉了诊断日志） |
+
+### 相机
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_camera.py` | 装 H3000S 相机驱动、传感器表和 cam_cal，详见上面“摄像头”一节 |
+
+### 内置麦克风
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_qlspi_eos3.py` | 装 QuickLogic EOS S3 的 QLSPI 驱动；后来在它上面补了 `ql_voice`，用来接通内置麦克风 |
+
+### 其他
+
+| 补丁 | 作用 |
+|---|---|
+| `patch_binder_modern.py` | 把 cappu 的现代 binder 驱动（binder_alloc）搬过来，8.1 必需 |
+| `patch_ramdisk.py` | 改 boot ramdisk 属性：默认关掉 adb 授权（`ro.adb.secure=0`），方便抓日志 |
+
+---
+
+## 系统侧配套（不在内核里）
+
+有几项只改内核是不够的，`systemfix/` 里还带着对应的系统库/HAL：
+
+| 范围 | 文件 | 作用 |
 |---|---|---|
-| 屏幕点亮 | `patch_skip_teardown.py` | 跳过屏幕渲染管线拆解，关闭屏幕背光模拟熄屏 |
-| 显示调试 | `patch_lcm_debug.py` / `patch_disp_debug.py` | 调试节点（保留） |
-| binder | `patch_binder_modern.py` | 补齐 hwbinder / vndbinder，Android 8.1 必需 |
-| 视频编解码 | `patch_vcodec_clk.py` / `patch_vcodec_irq.py` | VDEC/VENC 时钟 + 中断重映射 |
-| ramdisk | `patch_ramdisk.py` | adb / 调试属性 / 启动参数 |
+| 相机 | `vendor/lib/hw/camera.mt8173.so`、`camera.mt8173_real.so` | HAL 包装库：补回 8.1 要的 `user` 回调参数，把预览 buffer 转成 7.0 `ANativeWindowBuffer` |
+| 相机 | `vendor/lib/libcam_compat.so` | `SensorManager` 等 7.0→8.1 符号/返回语义的 shim |
+| 传感器 | `lib64/libsensorservice.so` | 修 SensorService：传感器 HAL 的 poll 被 EINTR 打断时不再 abort system_server |
+| 麦克风 | `vendor/lib/hw/audio.primary.mt8173.so`（wrapper）、`audio.primary.mt8173_hw.so`（原厂 HAL）、`lib/libqlvoicecontrol.so` | audio HAL wrapper 和 QuickLogic 语音库，内建麦要靠它连到 S3 |
+| 麦克风 | `etc/init/qlvoice.rc`、`bin/qlvoice-fw.sh`、`etc/init/audioserver.rc` | 开机重试 S3 固件下载、设设备节点权限、给 audioserver 加 input 组 |
 
 ---
 
@@ -154,7 +252,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 - **编译期补丁体系** — `scripts/build.sh` + `kernel-patches/`，
   把上述所有硬件修复做成可复现的源码补丁（不替换二进制、不 port boot.img）。
-- **22 个内核补丁** — 覆盖显示、触摸、电池、传感器、光感、摄像头、vcodec、binder、ramdisk。
+- **40 个内核补丁脚本** — 覆盖显示、触摸、电池、传感器、光感、摄像头、麦克风、vcodec、binder、ramdisk。
 - **调查记录** — `docs/` 下的蓝牙、视频硬解、自动亮度等完整排查过程，
   记录了什么可行、什么不可行、为什么。
 
