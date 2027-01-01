@@ -1214,6 +1214,35 @@ STUBEOF
 fi
 
 # --------------------------------------------------------------------------- #
+# 可选：导出「已应用全部补丁 + 最终 .config」的完整内核源码树。
+# DRY_RUN=1 时同样有效，几分钟即可产出，无需等待编译。
+if [ "${EXPORT_PATCHED_SRC:-0}" = "1" ]; then
+    step "导出已应用补丁的内核源码树"
+    SRC_TAR="$OUT/s3pro-patched-kernel-source.tar.gz"
+    SRC_INFO="$OUT/patched-source-info.txt"
+    {
+        echo "exported_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        echo "baseline_repo=$KERNEL_REPO"
+        echo "baseline_branch=$KERNEL_BRANCH"
+        echo "baseline_commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+        echo "repo_commit=${GITHUB_SHA:-local}"
+        echo "kernel_version=$BASE_VER"
+        echo "stock_release=${STOCK_VER:-unknown}"
+        echo "config_source=$CONFIG_SOURCE"
+        echo "config_items=$(grep -c '^CONFIG_' .config || true)"
+        echo "config_localversion=$(grep -E '^CONFIG_LOCALVERSION=' .config | head -1 || true)"
+        echo "target=$KERNEL_TARGET"
+    } > "$SRC_INFO"
+    # 只排除 .git 与编译中间产物，保留全部源码、补丁结果、.config 和固件
+    tar -czf "$SRC_TAR" \
+        --exclude='./.git' --exclude='.git' \
+        --exclude='*.o' --exclude='*.o.cmd' --exclude='*.ko' \
+        -C "$SRC" . || die "导出内核源码树失败"
+    (cd "$OUT" && sha256sum "$(basename "$SRC_TAR")" > "$(basename "$SRC_TAR").sha256")
+    echo "已导出: $SRC_TAR ($(stat -c%s "$SRC_TAR") 字节)"
+fi
+
+# --------------------------------------------------------------------------- #
 # 干跑：只验证"工具链 + 源码 + 配置"这三段，几分钟出结果，不耗时编译。
 # 第一次接新机型/新源码树时强烈建议先跑它。
 if [ "${DRY_RUN:-0}" = "1" ]; then
