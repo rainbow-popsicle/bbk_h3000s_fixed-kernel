@@ -153,7 +153,7 @@ void kd_cam_i2c_bus_debug_scan(int socket)
 		return;
 	for (a = 0x08; a <= 0x77; a++) {
 		cli->addr = a;
-		ret = i2c_master_send(cli, "\x00", 1);
+		ret = i2c_master_send(cli, "\\x00", 1);
 		if (ret < 0) {
 			pr_err("[gpw-i2cscan][%c] 0x%02x NACK send=%d\n", tag, a, ret);
 			continue;
