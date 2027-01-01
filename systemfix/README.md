@@ -95,6 +95,10 @@ python scripts/pack_systemfix.py --pack
 
 依赖内核侧 `ql_voice` + QLSPI 中断确认修复（`OPT_DIS_CLR_INT_STS` 取消、`clear_intr_sts_s3()` 恢复、threaded IRQ），见 `HANDOFF_QLVOICE_MIC.md` 与 `work/ql_mic_reports/`。
 
+## SensorService 偶发 poll 错误防崩溃补丁（2027-01-01）
+
+`lib64/libsensorservice.so`：把 `SensorService::threadLoop` @`0x1e380` 的 `bl abort@plt` 改为 `b 0x1dc84`（跳回 poll 循环）。MTK 传感器 HAL 在 wake pipe 被信号打断时会返回 `-EINTR`，Android 8.1 原生 SensorService 会因此 abort 整个 system_server（哔哩哔哩等 App 启动订阅传感器时触发）；此补丁让它只记录错误并重试，传感器与相机功能不变。详见 `work/camera_reports/REPORT_BILIBILI_SENSOR_CRASH_FIX.md`。
+
 ---
 
 ## LineageOS Recorder（2026-12-31 系统化）

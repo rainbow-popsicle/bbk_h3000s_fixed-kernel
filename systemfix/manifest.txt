@@ -101,3 +101,4 @@
 644 436424 0b1f05ead0abb0e95f45e5227873a8b5 vendor/lib64/libimageio_plat_drv.so
 644 51304 ad94e4d0710d3975553009815c885e82 vendor/lib64/libmtkcam_fwkutils.so
 644 46684 7d1a50cae7e8e8403da4b242e0282872 vendor/lib/hw/camera.mt8173_real.so
+644 177984 5aed612f7703e0909878d5d2727858e9 lib64/libsensorservice.so
