@@ -239,13 +239,18 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ## Contribution
 
-这个内核不是我一个人从零写的，它站在两拨人的肩膀上：
+这个内核不是我一个人从零写的，它站在很多人的肩膀上：
 
 ### 上游
 
 - **[@Haoduo9](https://github.com/Haoduo9)** — `android_kernel_bbk_h3000s` 的作者。
   这棵 H3000S 移植树是整个工作的地基：MT8173 的板级支持、defconfig、DTB、
   LineageOS 15.1 的设备树适配，都来自他的仓库。没有这个移植树，S3 Pro 根本进不了 8.1。
+
+- **[@LINGJP](https://github.com/LINGJP)** — EEBBK MTK 平台源码仓库 [EEBBK_MTK_platforms](https://github.com/LINGJP/EEBBK_MTK_platforms) 的作者。H3000S 耳机孔的修复，就是从他仓库里找到的办法。
+  这个仓库里还留着不少原厂的平台资料，早期找 H3000S 基线时帮了不少忙。
+
+- **[@XJLS-PBHC](https://github.com/XJLS-PBHC)** — [android_kernel_eebbk_mt8176](https://github.com/XJLS-PBHC/android_kernel_eebbk_mt8176) 的作者。他放出了原厂 `nt35523_fhd_vdo_boe` 双 DSI LCM 驱动，屏幕才能按真驱动初始化，不用再靠 `skip_teardown` 兜底。
 
 - **LineageOS 团队** — 15.1 的框架层、HAL 接口、以及 MT8173 相关的基础适配。
 
