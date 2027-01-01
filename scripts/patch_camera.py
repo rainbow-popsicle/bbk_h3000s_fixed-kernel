@@ -193,8 +193,9 @@ def main():
         if MARK in t:
             return t
         blk_id = (
-            "\n/* %s: H3000S camera sensor IDs */\n"
+            "\n/* %s: H3000S camera sensor IDs (stock 3.18.35 kdSensorList order) */\n"
             "#define S5K3L6_SENSOR_ID                        0x30C6\n"
+            "#define S5K3L6_LITEARRAY_SENSOR_ID              0x30C9\n"
             "#define SP2509_SENSOR_ID                        0x2509\n"
             "#define SP2509MIPI_SENSOR_ID                    0x2509\n"
             "#define GC2375_SENSOR_ID                        0x2375\n" % MARK
@@ -202,6 +203,7 @@ def main():
         blk_name = (
             "/* %s: names must match the stock 7.0 camera HAL sensor list */\n"
             "#define SENSOR_DRVNAME_S5K3L6_MIPI_RAW          \"s5k3l6mipiraw\"\n"
+            "#define SENSOR_DRVNAME_S5K3L6_MIPI_RAW_LITEARRAY \"s5k3l6mipiraw_litearray\"\n"
             "#define SENSOR_DRVNAME_SP2509_MIPI_RAW          \"sp2509mipiraw\"\n"
             "#define SENSOR_DRVNAME_GC2375_MIPI_RAW          \"gc2375mipi_raw\"\n"
         )
@@ -231,10 +233,22 @@ def main():
             "UINT32 SP2509_MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);\n"
             "UINT32 GC2375MIPI_RAW_SensorInit(PSENSOR_FUNCTION_STRUCT *pfFunc);\n" % MARK
         )
+        # H3000S stock 3.18.35 kdSensorList order (verified by disassembling
+        # boot_img_original_backup.img @ kdSensorList=0xf180f8). The 7.0 HAL has
+        # a fixed index->sensor table in libcameracustom.so, so indices MUST match:
+        #   0: s5k3l6mipiraw          0x30c6 (main)
+        #   1: s5k3l6mipiraw_litearray 0x30c9 (OTP variant of the same s5k3l6)
+        #   2: sp2509mipiraw          0x2509 (front)
+        #   3: gc2375mipi_raw         0x2375
+        # Slot 1 has NULL SensorInit: this board has no LiteArray OTP variant,
+        # and kdSetDriver rejects NULL init for that index alone (-EIO) without
+        # disturbing any other index. Never move SP2509 out of slot 2.
         entries = (
-            "/* %s: H3000S sensor list entries */\n"
+            "/* %s: H3000S sensor list entries (stock 3.18.35 / 7.0 HAL order) */\n"
             "#if defined(S5K3L6_MIPI_RAW)\n"
             "\t{S5K3L6_SENSOR_ID, SENSOR_DRVNAME_S5K3L6_MIPI_RAW, S5K3L6_MIPI_RAW_SensorInit}\n"
+            "\t,\n"
+            "\t{S5K3L6_LITEARRAY_SENSOR_ID, SENSOR_DRVNAME_S5K3L6_MIPI_RAW_LITEARRAY, NULL}\n"
             "\t,\n"
             "#endif\n"
             "#if defined(SP2509_MIPI_RAW)\n"

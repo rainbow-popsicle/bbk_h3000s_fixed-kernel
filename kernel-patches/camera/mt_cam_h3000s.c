@@ -38,6 +38,7 @@ const int camera_i2c_bus_num2 = 7;  /* H3000S sub cam: i2c-7 (kd_camera_hw2@30) 
 
 PowerUp PowerOnList = {
 	{
+		/* Main camera keeps the already-verified power sequence unchanged. */
 		{SENSOR_DRVNAME_S5K3L6_MIPI_RAW,
 			{
 				{RST, Vol_Low, 1},
@@ -50,30 +51,44 @@ PowerUp PowerOnList = {
 				{RST, Vol_High, 10},
 			},
 		},
-		{SENSOR_DRVNAME_SP2509_MIPI_RAW,
+		/* LiteArray OTP variant of s5k3l6: identical to the main sequence
+		 * (stock 3.18.35 PowerOnList #2); kept for table completeness. */
+		{SENSOR_DRVNAME_S5K3L6_MIPI_RAW_LITEARRAY,
 			{
-				{PDN, Vol_Low, 1},
 				{RST, Vol_Low, 1},
+				{LDO, Vol_High, 1},
 				{AVDD, Vol_2800, 1},
 				{DOVDD, Vol_1800, 1},
-				{DVDD, Vol_1200, 1},
-				{AFVDD, Vol_2800, 1},
+				{DVDD, Vol_1200, 10},
+				{AFVDD, Vol_2800, 10},
 				{SensorMCLK, Vol_High, 5},
-				{PDN, Vol_High, 1},
 				{RST, Vol_High, 10},
 			},
 		},
+		/* SP2509 front camera: stock 3.18.35 PowerOnList #4, recovered by
+		 * disassembling boot_img_original_backup.img @ 0xf186d0. */
+		{SENSOR_DRVNAME_SP2509_MIPI_RAW,
+			{
+				{PDN, Vol_Low, 5},
+				{RST, Vol_Low, 10},
+				{PDN, Vol_High, 10},
+				{DOVDD, Vol_1800, 10},
+				{SensorMCLK, Vol_High, 10},
+				{AVDD, Vol_2800, 10},
+				{PDN, Vol_Low, 20},
+				{RST, Vol_High, 20},
+			},
+		},
+		/* GC2375: stock 3.18.35 PowerOnList #5. */
 		{SENSOR_DRVNAME_GC2375_MIPI_RAW,
 			{
-				{PDN, Vol_Low, 1},
-				{RST, Vol_Low, 1},
-				{AVDD, Vol_2800, 1},
-				{DOVDD, Vol_1800, 1},
-				{DVDD, Vol_1200, 1},
-				{AFVDD, Vol_2800, 1},
-				{SensorMCLK, Vol_High, 5},
-				{PDN, Vol_High, 1},
-				{RST, Vol_High, 10},
+				{PDN, Vol_High, 0},
+				{RST, Vol_Low, 2},
+				{DOVDD, Vol_1800, 2},
+				{AVDD, Vol_2800, 2},
+				{SensorMCLK, Vol_High, 2},
+				{PDN, Vol_Low, 2},
+				{RST, Vol_High, 2},
 			},
 		},
 		/* add new sensor before this line */
@@ -137,7 +152,12 @@ BOOL hwpoweron(PowerInformation pwInfo, char *mode_name)
 			PK_DBG("Sensor MCLK1 On");
 			ISP_MCLK1_EN(TRUE);
 		} else if (pinSetIdx == 1)	{
-			PK_DBG("Sensor MCLK2 On");
+			/* H3000S board quirk: the front sensor clock is routed to
+			 * MCLK1 while the stock sequence selects MCLK2 by socket.
+			 * Enable both clock outputs for the sub socket (refcounted in
+			 * ISP_MCLK*_EN) so either wiring receives its clock. */
+			PK_DBG("Sensor MCLK1+2 On (sub)");
+			ISP_MCLK1_EN(TRUE);
 			ISP_MCLK2_EN(TRUE);
 		}
 	}
@@ -189,7 +209,8 @@ BOOL hwpowerdown(PowerInformation pwInfo, char *mode_name)
 			PK_DBG("Sensor MCLK1 OFF");
 			ISP_MCLK1_EN(FALSE);
 		} else if (pinSetIdx == 1)	{
-			PK_DBG("Sensor MCLK2 OFF");
+			PK_DBG("Sensor MCLK1+2 OFF (sub)");
+			ISP_MCLK1_EN(FALSE);
 			ISP_MCLK2_EN(FALSE);
 		}
 	}
