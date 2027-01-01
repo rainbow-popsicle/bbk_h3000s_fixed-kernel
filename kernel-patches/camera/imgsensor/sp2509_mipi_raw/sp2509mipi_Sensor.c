@@ -566,7 +566,7 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 	/* SP2509 (SuperPix) MCU needs boot time after power-on/reset; ID reads
 	 * ACK but return 0x0000 until the sensor finishes booting (~0.5-1s). */
 	while (sp2509_addr_scan[i] != 0xff) {
-		for (attempt = 0; attempt < 8; attempt++) {
+		for (attempt = 0; attempt < 14; attempt++) {
 			spin_lock(&imgsensor_drv_lock);
 			imgsensor.i2c_write_id = sp2509_addr_scan[i];
 			spin_unlock(&imgsensor_drv_lock);
@@ -576,7 +576,7 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 			       sp2509_addr_scan[i], attempt, sid);
 			if (sid == target)
 				return sp2509_addr_scan[i];
-			msleep(200);
+			msleep(350);
 		}
 		i++;
 	}
