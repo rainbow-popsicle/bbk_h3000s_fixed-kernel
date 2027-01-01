@@ -103,6 +103,7 @@ for s in \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py patch_cappu_kpoc.py patch_offline_charge.py \
     patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
+    patch_camera.py \
     patch_ramdisk.py \
     bootimg.py
 do
@@ -489,7 +490,29 @@ if [ "${QLSPI_EOS3:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_qlspi_eos3.py" ]; t
     "$PY" "$ROOT/scripts/patch_qlspi_eos3.py" . || die "QLSPI 驱动安装失败"
 fi
 
+# ---- H3000S 相机（S5K3L6 / SP2509 / GC2375 + DW9714AF/FP5510AF + cam_cal）----
+# 原厂 H3000S 7.0 内核源码的 imgsensor/lens/cam_cal 框架与这棵 8.1 内核逐字节相同，
+# 但驱动源码被 BBK 删掉了（只剩 cappu 的 s5k3l8/s5k5e8yx）。这里把同代 3.18 的
+# 原厂传感器/对焦/cam_cal 驱动装回来，并同步 7.0 相机 HAL 期望的驱动名。
+if [ "${CAMERA_FIX:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_camera.py" ]; then
+    echo "--- 安装 H3000S 相机驱动（S5K3L6/SP2509/GC2375 + FP5510AF + cam_cal）---"
+    "$PY" "$ROOT/scripts/patch_camera.py" . || die "相机驱动安装失败"
+fi
+
 make ARCH=arm64 HOSTCC="$HOSTCC_FIX" HOSTCFLAGS="$HOSTCFLAGS_FIX" olddefconfig
+
+# 相机配置复核：olddefconfig 之后必须真的落地
+if [ "${CAMERA_FIX:-1}" = "1" ]; then
+    grep -q '^CONFIG_MTK_CAM_CAL=y' .config \
+        || die "相机：CONFIG_MTK_CAM_CAL 未打开（cam_cal 驱动不会编译）"
+    grep -q '^CONFIG_MTK_LENS_FP5510AF_SUPPORT=y' .config \
+        || die "相机：CONFIG_MTK_LENS_FP5510AF_SUPPORT 未打开"
+    grep -q '^CONFIG_CUSTOM_KERNEL_IMGSENSOR="s5k3l6_mipi_raw sp2509_mipi_raw' .config \
+        || die "相机：CONFIG_CUSTOM_KERNEL_IMGSENSOR 未指向 H3000S 传感器"
+    grep -q '^CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV="GT24c32a' .config \
+        || die "相机：CONFIG_CUSTOM_KERNEL_CAM_CAL_DRV 未设置"
+    echo "  [config] 相机：S5K3L6/SP2509/GC2375 + DW9714AF/FP5510AF + CAM_CAL ✓"
+fi
 
 # 兜底是否真的落地：olddefconfig 在符号不存在/依赖不满足时会把它丢掉，
 # 这里当场发现，而不是等编完刷机才发现光感又没了。
