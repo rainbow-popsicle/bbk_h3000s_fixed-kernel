@@ -3,6 +3,8 @@
 > **当前状态：按原厂 3.18.35 标准对齐后，主摄 + 前置双摄全部正常出图，冷启动复测通过，commit `4519357b`，设备 boot sha256 `12f1324a…`。**
 > 完整报告：`work/camera_reports/REPORT_CAMERA_FRONT_FIX.md`；主摄报告：`REPORT_CAMERA_FIX.md`；取证与方案：`HAL_SENSOR_TABLE.md`、`STOCK_BOOT_CAMERA.md`、`PLAN_FRONT_CAMERA_FIX.md`。
 > 历史回滚记录（§0）与排查弯路（§3）保留作过程档案；副摄早期 WIP 仍在分支 `subcam-wip`(9935d663)，**无需使用**。
+>
+> **实际落地方案（与下文 §2「未来路线」的区别）**：最终采用**原厂标准对齐**——`kd_sensorlist.h` 按原厂 4 槽（idx1=0x30c9 NULL 占位、idx2=SP2509）+ `mt_cam_h3000s.c` 的 SP2509 用**原厂 `PowerOnList` #4**（PDN 脉冲/DOVDD/MCLK/AVDD，无 DVDD/AFVDD）+ sub 双开 MCLK1&2；**未**采用下文提到的 s5k3l6 式时序、200ms 间隔、`kdSetDriver` socket 过滤或列表置首等实验手段。GitHub main `9e67900b`（代码 `4519357b`）。§1/§2/§3/§4 仅作历史取证与弯路档案。
 
 ---
 
@@ -12,7 +14,7 @@
 |---|---|
 | 设备内核 | 已刷回 `boot_cam2`（交付版，sha256 `9e724f1d…`，分区 `/dev/block/mmcblk0p7` 回读校验一致） |
 | 主摄验证 | ✅ 快门 enabled=true，实拍 `IMG_20270101_180716.jpg`（1.5MB），无崩溃 |
-| 仓库 main | 已指回 `25867fb9`（force update） |
+| 仓库 main | 已指回 `25867fb9`（force update）——*18:08 历史状态；19:02 已前进至 `9e67900b`（含 `4519357b` 标准修复）* |
 | 副摄 WIP | 分支 `subcam-wip` = `9935d663`（含 235305fa…9935d663 全部副摄实验） |
 | 本地工作区 | 4 个改动文件已恢复到交付版本：`scripts/patch_camera.py`、`kernel-patches/camera/mt_cam_h3000s.c`、`sp2509mipi_Sensor.c`、`gc2375mipi_Sensor.c` |
 | 用户层 | 副摄实验未动用户层，无需回滚 |

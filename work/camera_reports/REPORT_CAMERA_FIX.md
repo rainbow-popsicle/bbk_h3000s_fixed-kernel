@@ -37,13 +37,13 @@
 | `systemfix/files/vendor/lib/hw/camera.mt8173.so` | HAL 包装库（12,148B，md5 `3e75f55d…`） |
 | `systemfix/files/vendor/lib/hw/camera.mt8173_real.so` | 原 7.0 HAL（46,684B，md5 `7d1a50ca…`） |
 | `systemfix/files/vendor/lib/libcam_compat.so` | 修正后 shim（3,156B，md5 `643608bc…`） |
-| `out/s3pro-systemfix.zip` | 81 文件 38.0MB，`--verify` 通过；11,287,758B，MD5 `afe4060fee9ab6cbef989c8ef13a8091`，SHA256 `74e55dc2c100be31fc35b08af6cf71436b4974f9ff827f44061acdd7836eac31` |
+| `out/s3pro-systemfix.zip` | 82 文件 38.2MB，`--verify` 通过；11,367,358B，MD5 `53ecf79f54b8fb664409fd5121306ef8`，SHA256 `b0d263a4adcf26a588a1d2276682a2c5dc0c03464a566763c81d18da26c1e2cc`（含并行提交 `67a56c9` 的 `libsensorservice.so`） |
 | `work/camera_compat/build/{camera_wrap.c,cam_compat.S,sensor_stub.c}` | 兼容层源码（clang/lld 编译，链接 `device_syslib/libdl.so`） |
 | `work/camera_reports/evidence/IMG_20270101_142739.jpg` | 拍照证据 |
 
 ## 4. 遗留事项（不影响主摄出图）
 
-1. **副摄 SP2509 未出第二个相机**：`dumpsys` 仍只有 1 个设备；启动期 dmesg 有多次 `kdSetDriver ERROR`（sub socket 探测失败）。需查 sub 上电表/I2C-7/0x30 与 `sp2509mipiraw` DRVNAME 接线。
+1. ~~副摄 SP2509 未出第二个相机~~ **已修复（2027-01-01 19:02，commit `4519357b`）**：按原厂 3.18.35 `kdSensorList` 顺序（idx1 补 `0x30c9/litearray` 空槽、idx2 放 SP2509）与原厂 `PowerOnList` #4 对齐、sub 双开 MCLK1+2；`dumpsys media.camera` 现为 2 个设备（Back S5K3L6 4208×3120 + Front SP2509 1600×1200），双摄实拍与冷启动复测通过。详见 `REPORT_CAMERA_FRONT_FIX.md`。启动期 `kdSetDriver ERROR` 中 6 条为 NULL/空缺槽的预期返回，不影响双摄。
 2. **CAM_CAL/EEPROM 校准读取失败**：`CamCalCamCal: ioctl err / Read header ID fail / ERR_NO_SHADING`，需要在 `cam_cal_list.c` 给 `S5K3L6_SENSOR_ID`（0x30C6）配对（Nokia ES2 参考写法 `{0x30c6, 0xA0, CMD_AUTO, cam_cal_check_mtk_cid}`，或换对应 EEPROM 驱动/地址）。影响画质/AWB 微调，不影响出图。
 3. **AF**：`LensMCU CurrLensId=0x5510`（FP5510AF 已被 HAL 选中）；`m_pLaserDrv->init() fail` 为无激光对焦的预期失败。
 4. MtkOmx 编解码器缺库（`libMtkOmxMp3Dec.so`、`libMtkOmxVenc.so` 的 `GraphicBufferC1` 符号）与相机无关，属录像/OMX 范畴，未处理。
