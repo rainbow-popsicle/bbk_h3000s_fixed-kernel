@@ -1,8 +1,8 @@
 # h3000s 相机修复交接文档（给接手 AI）
 
-> 状态时间：2027-01-01 14:30（GMT+8）—— **主摄已修复并可拍照（见 work/camera_reports/REPORT_CAMERA_FIX.md）**。
+> 状态时间：2027-01-01 19:02（GMT+8）—— **主摄 + 前置副摄均已修复并可拍照**（主摄 `REPORT_CAMERA_FIX.md`，前置 `REPORT_CAMERA_FRONT_FIX.md`，commit `4519357b`，2 个相机设备）。
 > 历史阻塞（tombstone_41 sGetMemory / tombstone_43 StreamImgBuf / tombstone_45 SensorListener）均已修复；本文 §3 的分析保留作记录。
-> 剩余：副摄 SP2509 未出第二设备、CAM_CAL/EEPROM 校准（ERR_NO_SHADING）、可选的画质微调。
+> 剩余：CAM_CAL/EEPROM 校准（ERR_NO_SHADING）、可选的画质微调。
 
 ---
 

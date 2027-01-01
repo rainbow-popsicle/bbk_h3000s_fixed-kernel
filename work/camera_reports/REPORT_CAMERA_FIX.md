@@ -1,7 +1,7 @@
 # h3000s 相机修复报告（REPORT_CAMERA_FIX）
 
 > 2027-01-01，工作区 `C:\Users\momei\Documents\deepseek-harness\default-workspace\s3pro-kernel`
-> 结论：**相机已修复并可拍照**。主摄 S5K3L6（4208×3120）预览/拍照正常，冷启动复测通过。
+> 结论：**相机已修复并可拍照**。主摄 S5K3L6（4208×3120）与前置 SP2509（1600×1200）均正常出图，冷启动复测通过（前置标准对齐见 `REPORT_CAMERA_FRONT_FIX.md`，commit `4519357b`）。
 > 详细过程与未完成项见 `HANDOFF_CAMERA_FIX.md`（本报告为其收尾）。
 
 ## 1. 最终成果
