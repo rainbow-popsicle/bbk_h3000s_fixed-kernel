@@ -140,7 +140,8 @@ def main():
     for f in [os.path.join("lens", LENS_DIR, "FP5510AF.c"),
               os.path.join("cam_cal_inc", "cam_cal.h"),
               os.path.join("cam_cal_inc", "cam_cal_define.h"),
-              os.path.join("camera_hw_inc", "kd_camera_hw.h")]:
+              os.path.join("camera_hw_inc", "kd_camera_hw.h"),
+              "mt_cam_h3000s.c"]:
         if not os.path.isfile(os.path.join(src, f)):
             return fail("缺少 %s" % os.path.join(src, f))
 
@@ -183,6 +184,9 @@ def main():
     shutil.copyfile(os.path.join(src, "camera_hw_inc", "kd_camera_hw.h"),
                     os.path.join(chw_dst, "kd_camera_hw.h"))
     print("  copied imgsensor/src/mt8173/camera_hw/kd_camera_hw.h")
+    # 2c) mt_cam.c：8.1 树里是 cappu 的传感器上电表/总线号（3/3），H3000S 必须换掉
+    shutil.copyfile(os.path.join(src, "mt_cam_h3000s.c"), os.path.join(chw_dst, "mt_cam.c"))
+    print("  replaced imgsensor/src/mt8173/camera_hw/mt_cam.c (H3000S power sequences, i2c 4/7)")
 
     # 3) kd_imgsensor.h
     def patch_kd_h(t):
