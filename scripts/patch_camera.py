@@ -256,7 +256,7 @@ def patch_kd_sensorlist_iread_debug(tree):
 }"""
     assert old2 in text, "client2 branch anchor not found"
     text = text.replace(old2, new2, 1)
-    write_file(path, text)
+    write_text(path, text)
     print("  kd_sensorlist.c: iReadRegI2C debug added")
 
 
