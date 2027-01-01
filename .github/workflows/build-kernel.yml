@@ -36,10 +36,6 @@ on:
         description: '安装原厂 NT35523 BOE 完整屏驱（EEBBK Android7 真源码，默认开）'
         type: boolean
         default: true
-      export_patched_src:
-        description: '导出已应用全部补丁 + 最终 .config 的完整内核源码树（tar.gz）'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -95,7 +91,6 @@ jobs:
           TOOLCHAIN: ${{ inputs.toolchain || 'gcc49' }}
           DRY_RUN: ${{ (inputs.dry_run && '1') || '0' }}
           BOE_LCM: ${{ (inputs.boe_lcm && '1') || '0' }}
-          EXPORT_PATCHED_SRC: ${{ (inputs.export_patched_src && '1') || '0' }}
         run: bash scripts/build.sh
 
       - name: 上传产物
@@ -108,8 +103,6 @@ jobs:
             out/*.sha256
             out/build-info.txt
             out/build.log
-            out/s3pro-patched-kernel-source.tar.gz
-            out/patched-source-info.txt
           if-no-files-found: warn
           retention-days: 30
 
