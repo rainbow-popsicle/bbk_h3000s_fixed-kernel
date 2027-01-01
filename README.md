@@ -226,14 +226,16 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ---
 
-## 已知问题
+## 目前的遗留问题
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| **蓝牙** | ✅可用 | 卡在内核 WMT 层 `mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。需要 MT6630 芯片层资料。详见 `docs/蓝牙调查全记录.md` |
-| **视频硬解** | ✅已修复 | MT8173 的 vcodec 与 Android 8.1 框架层不兼容。详见 `docs/视频硬解调查全记录.md` |
-| **摄像头** | ✅可用 | 前后双摄正常出图；CAM_CAL/EEPROM 校准数据仍未读出（`ERR_NO_SHADING`），不影响出图 |
-| **屏初始化** | ❌ 不可行 | 目前尚未清楚这块屏幕的初始化方式，只能依赖lk首次初始化并关闭背光模拟熄屏效果
+| **蓝牙** | ❌ 未修复 | 卡在内核 WMT 层：`mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。要看 MT6630 芯片层资料，详见 `docs/蓝牙调查全记录.md` |
+| **摄像头 CAM_CAL** | ⚠️ 能用，校准未通 | 前后双摄出图正常；CAM_CAL/EEPROM 的模组校准数据读不出来（`ERR_NO_SHADING`），只影响 AWB / shading 的微调 |
+| **通话降噪** | ⚠️ 未启用 | `audio_effects.conf` 里的 AEC/NS/AGC 还留着注释：启用会在 Android 8.1 的 `AudioPolicyEffects` 里空指针崩溃。和录音本身无关 |
+
+屏幕上电和开机首屏的问题已经解决，别再看旧的“屏初始化不可行 / skip_teardown 兜底”结论了：现在用的是原厂 nt35523 LCM 真驱动（旧兜底已经删掉），首屏 RDMA0 underflow 由 `patch_display_boot_flicker.py` 修掉，两次冷启动实测都是 0 次。视频硬解补上 vcodec 时钟/中断和 OMX 库后也正常。
+
 ---
 
 ## Contribution
@@ -285,10 +287,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ## 校验
 
-| 文件 | SHA-256 |
-|---|---|
-| `boot.img` | `032d5214fe3bd202851335a908c6b86241bc37c318fdadc936c1935b113d5e46` |
-| `Image.gz` | `32814045d6593aa95ccf47bef4fd335ae58d054c864039967ccf49d14954d59e` |
+每次 Actions 的 artifact 里都有 `boot.sha256`、`kernel.sha256` 和 `build-info.txt`，刷之前直接对一下。README 不写死哈希了——之前贴的那组是 2026-11-20 的，早就不对了。
 
 ---
 
