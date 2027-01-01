@@ -553,13 +553,18 @@ static void slim_video_setting(void)
 /* S3PRO_CAMERA: scan known sensor i2c write ids (8-bit); H3000S DTS sub
  * client is kd_camera_hw2@30 (7-bit 0x30 -> write id 0x60). */
 static const kal_uint16 sp2509_addr_scan[] = {
-	0x60, 0x30, 0x36, 0x20, 0x6c, 0x7a, 0x5a, 0x6a, 0x6d, 0x2e, 0x7c, 0xff
+	/* H3000S front cam answers at write id 0x7a (7-bit 0x3d); needs ~100ms
+	 * boot time after power-on before its ID registers are readable. */
+	0x7a, 0xff
 };
 
 static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 {
 	kal_uint16 i = 0;
 	kal_uint32 sid = 0;
+	/* SP2509 (SuperPix) MCU needs boot time after power-on/reset; reads
+	 * before that return 0x0000 even though the chip ACKs. */
+	msleep(100);
 	while (sp2509_addr_scan[i] != 0xff) {
 		spin_lock(&imgsensor_drv_lock);
 		imgsensor.i2c_write_id = sp2509_addr_scan[i];
@@ -569,6 +574,7 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 		pr_err(PFX "[gpw-scan] write_id 0x%x -> id 0x%x\n", sp2509_addr_scan[i], sid);
 		if (sid == target)
 			return sp2509_addr_scan[i];
+		msleep(50);
 		i++;
 	}
 	return 0;
