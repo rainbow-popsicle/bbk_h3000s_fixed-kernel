@@ -7,96 +7,110 @@
 
 ---
 
-## 关于这个内核
+## 这个内核是什么
 
-这棵内核是在社区 H3000S 移植树的基础上，补齐 **S3 Pro 这块板子在 Android 8.1 下跑不起来的硬件驱动**。
+S3 Pro 原厂只给到 Android 7.0 内核。社区移植树能把这台机器带到 LineageOS 15.1 并点亮，但屏幕、触摸、电池、传感器、音频、摄像头、视频硬解这些外设，要么没有驱动，要么拿的是别的机型的配置。
 
-原厂只提供了 Android 7.0 的内核，社区移植树虽然能开机，但屏幕、触摸、电池、传感器、光感、摄像头、视频编解码等外设都不工作。本内核通过**编译期打补丁**（`scripts/build.sh` + `kernel-patches/`）逐项修复，全部可复现——不做二进制替换，每次从源码重新编译。
+这棵树在做的事情很直接：把原厂 7.0 里属于这块板子的驱动和时序一项项找回来，让它们在 Android 8.1 上工作。内核这一半全走源码——`kernel-patches/` 是带进来的驱动源码，`scripts/patch_*.py` 在编译前把它们接到内核树上，`scripts/build.sh` 统一执行后再编译。HAL、闭源库和 init 里那些没法靠内核补丁解决的部分，单独放在 `systemfix/`。**刷机通常要把 `boot.img` 和 `s3pro-systemfix.zip` 两个都刷上**，只刷内核的话摄像头、麦克风、视频硬解不会工作。
 
-核心修复五项：
+## 现在的状态
 
-| # | 修复 | 用户可感知的效果 |
+| 部分 | 状态 | 说明 |
 |---|---|---|
-| 1 | 底部三大金刚键 | 返回 / 主页 / 多任务 三个触摸键可用 |
-| 2 | 电量百分比 | 电量显示正确（不再减半 / 乱跳） |
-| 3 | 加速度计 | 屏幕自动旋转 |
-| 4 | 自动亮度 | 环境光可读，亮度能随光线变化 |
-| 5 | 前后摄像头 | 后摄 S5K3L6、前摄 SP2509 都能打开拍照 |
+| 屏幕 | ✅ | 原厂 nt35523 双 DSI LCM 真驱；休眠唤醒、开机首屏都正常 |
+| 触摸 / 按键 | ✅ | GT911 触摸、三大金刚键、熄屏双击唤醒、霍尔皮套 |
+| 电池 / 充电 | ✅ | 电量显示、充电、关机充电整条链都修过了 |
+| 传感器 | ✅ | LIS3DH 加速度计；AP3220 光感 / 距离传感器 |
+| 摄像头 | ✅ 基本可用 | 后摄 S5K3L6 + 前摄 SP2509，拍照正常；CAM_CAL 校准未通 |
+| 音频 | ✅ | 外放、耳机孔、耳机麦、QuickLogic EOS S3 内置麦克风 |
+| 视频硬解 | ✅ | MT8173 VPU 硬解，4K H.264 能播 |
+| 蓝牙 | ✅ | 能正常使用 |
+
+还没收尾的只有两项：摄像头 CAM_CAL，以及没启用的通话降噪，放在文末。
 
 ---
 
-## 核心修复详解
+## 修复记录
 
-### 1. 底部三大金刚键
+`scripts/` 下现在有 40 个 `patch_*.py`，`scripts/build.sh` 会按各开关调用它们，绝大多数默认开。下面按子系统过一遍每一项在修什么。不是只修了某几个“核心问题”——这些加在一起，才是现在能用的状态。
 
-**问题**：S3 Pro 的三个触摸键走 GT911 触摸芯片的按键通道，社区内核没有配置按键映射，导致按下无反应、并且系统误判为"无导航键"而显示虚拟导航栏。
+### 屏幕
 
-**修复**：
+现在用的是原厂真实的 **nt35523_fhd_vdo_boe** 双 DSI LCM 驱动：1536×2048、4-lane、video mode，带完整的上下电和 suspend/resume。以前为了绕黑屏搞过的那些临时方案（`skip_teardown` 之类）已经从构建里删掉，正常走回 LCM 自己的休眠唤醒。
 
-```
-patch_gt911_keys.py     # GT911 按键节点 + 键值映射
-patch_gt911_touch.py    # GT911 触摸主驱动（与按键共用）
-```
+另外还有一个只在冷启动时出现的问题：`primary_display_init()` 在 `disp_lcm_init()` 之前就把显示路径配好、发了 DSI_Start，这时面板还没初始化完，RDMA0 会持续 underflow，第一屏就花。补丁把 path config / CMDQ flush 和触发 loop 的启动顺序挪到 LCM init 之后；改完后两次冷启动实测都是 0 次 underflow。
 
-配合 ramdisk 属性 `qemu.hw.mainkeys=1` 告知系统"有物理按键"，不再显示虚拟导航栏。
+| 补丁 | 作用 |
+|---|---|
+| `patch_boe_lcm.py` | 装原厂 NT35523 BOE 双 DSI LCM 驱动，替代之前逆向拼出来的那版 |
+| `patch_display_boot_flicker.py` | 把显示路径配置和 CMDQ / DSI_Start 推迟到 `disp_lcm_init()` 之后，修开机首屏花屏 |
 
-**效果**：三大金刚键正常工作，状态栏/导航栏布局回到设备原生形态。
+### 触摸、按键和霍尔皮套
 
----
+GT911 一颗芯片同时管触摸和三个实体触摸键。原树里按键通道没配，系统还以为是虚拟导航键设备；另外触摸的 Y 坐标报成负数，被 Android 直接丢掉。几个补丁一起来了之后就都正常了。
 
-### 2. 电量百分比
+| 补丁 | 作用 |
+|---|---|
+| `patch_gt911_touch.py` | 修 GT911 的分辨率和校准矩阵（原树 Y 轴负数，触摸事件被丢掉） |
+| `patch_gt911_keys.py` | 配好 GT911 的返回 / 主页 / 多任务三个触摸键；配合 `qemu.hw.mainkeys=1` 不再显示虚拟导航栏 |
+| `patch_gt911_gesture.py` | 熄屏双击唤醒（doze gesture） |
+| `patch_kpd_hall.py` | 霍尔皮套：合盖熄屏、开盖亮屏 |
 
-**问题**：MT8173 + MT6397 PMIC 的电池曲线参数在原厂 NVRAM 里，移植版内核没有正确读取，表现为电量显示约为实际的一半、或百分比乱跳。
+### 电池和充电
 
-**修复**：
+这块是补丁最多的，因为“电量不对”背后是好几条独立的问题：有的驱动没编进去，有的读错寄存器，有的重置函数被注释成了空函数。最后 Qmax、OCV 曲线、库仑计计算、满电锁、RTC 保存、截止电压一个个对上，电量显示和充电才算稳。
 
-```
-patch_battery_qmax.py   # 电池容量 7200 mAh（原厂真实值，非猜测）
-patch_battery_soc.py    # SOC 计算改用库仑计，而非固定 OCV 表
-patch_battery_fgadc.py  # FGADC 日志级别（调试用）
-```
+| 补丁 | 作用 |
+|---|---|
+| `patch_battery_fgadc.py` | 让 MT6397 FGADC 驱动参与编译，之前电量直接显示 0% |
+| `patch_battery_soc.py` | 修 SOC 计算路径（原代码把库仑计的读数直接当成电量） |
+| `patch_battery_qmax.py` | 电池容量 Qmax 改成真实值 7200mAh |
+| `patch_battery_ocv.py` | OCV / R 曲线换回 S3 Pro 原厂数据（原树借的是 p1v1 的） |
+| `patch_battery_meter_reset.py` | 恢复被注成空函数的 `battery_meter_reset()`，修满电卡 82% |
+| `patch_battery_ever100.py` | 恢复原厂 ever_100 满电锁，修充到 99% 拔电掉到 70% |
+| `patch_ever100_fullfix.py` | 充满时补置 `bat_full`，修 ever_100 锁失效 |
+| `patch_battery_rtc.py` | 恢复 RTC 电量保存，修重启后电量跳变、充不满 |
+| `patch_battery_temp_scale.py` | 电池温度按 power_supply 的 0.1°C 单位上报 |
+| `patch_battery_aging_helpers.py` | 补回 `reset_parameter_car()`，把电池 aging 打开后能编译 |
+| `patch_cv_4350.py` | 充电截止电压从 4.2V 调到 4.35V（按电池规格） |
+| `patch_vindpm.py` | VINDPM 4.60V → 4.36V，修电脑 USB 口只能 100mA 充电 |
+| `patch_cappu_kpoc.py` | 从 cappu 移植关机充电支持：`/proc/cmdline` 改成打开时再取值，battery 探针时加 wake_lock |
+| `patch_offline_charge.py` | 修 boot ramdisk 的关机充电服务路径：`/sbin/healthd` → `/sbin/charger` |
+| `patch_fg_current_debug.py` | 诊断用：把 FGADC 电流的原始寄存器（0x628）等中间值打进日志，只加日志 |
+| `patch_dod_debug.py` | 诊断用：把 DOD 全参数打进日志，只加日志 |
 
-关键点：`q_max = 7200 mAh` 是原厂给定的真实值；SOC 改为基于硬件库仑计（`fgauge_read_columb()`，单位 mAh，充电为正、放电为负）做增量累加，比查表更贴近真实电量。
+### 光感、距离和加速度计
 
-**效果**：电量百分比与实际使用时长一致，充电/放电曲线平滑。
+加速度计是 LIS3DH 驱动没注册。光感 / 距离这段就曲折得多：文档里原来写的是 CM36686，实际板上是 **AP3220**；DTS 的 I2C / 中断配置也对不上；好不容易 probe 起来之后，驱动还在用 EV_REL 上报，而 Android 的 HAL 只认 EV_ABS，每 250ms 报一次 `unknown event` 就把数据丢了，lux 一直是 0。所以下面六个补丁得一起上，自动亮度才真的能用。
 
----
+| 补丁 | 作用 |
+|---|---|
+| `patch_sensors.py` | 在配置里打开 LIS3DH 加速度计和 CM36686 驱动 |
+| `patch_cm36686_i2c.py` | 补 `I2C_MASK_FLAG` / `I2C_WR_FLAG` / `I2C_RS_FLAG` 的兼容定义，让 cm36686 能编过 |
+| `patch_cm36686_dts.py` | DTS 里找不到 alsps 节点时保留静态配置，避免 probe 失败 |
+| `patch_alsps_eint.py` | 修 EINT 配置，让光感 / 距离驱动能 probe 到并收到中断 |
+| `patch_alsps_ap3220.py` | 按本机实际芯片 AP3220 改驱动（原厂内部名 ap3xx6） |
+| `patch_alsps_abs.py` | 光感 status / value 的 input 上报从 EV_REL 改成 EV_ABS，HAL 才认得 |
 
-### 3. 加速度计（自动旋转）
+### 音频：外放、耳机和内置麦克风
 
-**问题**：S3 Pro 使用 LIS3DH 加速度计，社区内核的传感器配置里没有注册该设备，导致自动旋转失效。
+外放和耳机的问题基本出在 ACCDET（耳机检测）和功放控制上。这个 ROM 的 `WiredAccessoryManager` 走的是 input 的 EV_SW 路径，不是 h2w 的 switch uevent，而旧驱动只发了后者，所以插上耳机系统完全没反应；EINT 初始极性还跟 DTS 写反了。外放功放方面，原厂设计是插耳机时关掉外放，移植时这块逻辑丢了，结果插上耳机后扬声器和耳机一起响。
 
-**修复**：
+| 补丁 | 作用 |
+|---|---|
+| `patch_accdet_evsw.py` | ACCDET 补上 EV_SW 上报，耳机插拔能被 WiredAccessoryManager 收到 |
+| `patch_accdet_eint_polarity.py` | 按 DTS 把 ACCDET 的 EINT 初始极性设成低有效（原树硬编码高有效） |
+| `patch_accdet_mic_debounce.py` | 恢复原厂耳机麦克风的 debounce0 参数 |
+| `patch_audio_extpa.py` | 恢复原厂外放功放控制：插耳机时关外放 |
+| `patch_qlspi_eos3.py` | 装 QuickLogic EOS S3 的 QLSPI 驱动（Kyocera 那套），后面在同一驱动目录里补了 `ql_voice`，接通内置麦克风 |
 
-```
-patch_sensors.py        # LIS3DH 注册 + 上报通道
-```
+**内置麦克风**是另一条线。它不只是 QLSPI 驱动：`systemfix/` 里还有 audio HAL wrapper、`libqlvoicecontrol.so`、`qlvoice.rc` / `qlvoice-fw.sh`（开机重试 S3 固件下载、设节点权限），还有给 audioserver 加 input 组的 `audioserver.rc`。这些都齐了之后，冷启动录到的才是真实声音，而不是数字静音。详细过程在 `HANDOFF_QLVOICE_MIC.md`。
 
-**效果**：屏幕随设备方向自动旋转。
+### 摄像头（后置 + 前置）
 
----
+后摄是 S5K3L6（4208×3120），前摄是 SP2509（1600×1200），对焦马达是 FP5510AF。社区树里相机只剩 MTK 的框架，sensor、镜头马达驱动和 H3000S 的上电表都没有，`mt_cam.c` 用的还是 cappu 的。相机这块，内核和 HAL 两边都动过。
 
-### 4. 自动亮度
-
-**问题**：这是最曲折的一项。原厂 Android 7.0 使用 CM36686 光线传感器，但社区移植树里的传感器驱动与实际硬件不匹配，光感读数始终为 0。
-
-**修复过程**（分三层）：
-
-| 层 | 问题 | 修复 |
-|---|---|---|
-| DTS 配置 | I2C 地址 / 中断脚不对 | `patch_cm36686_dts.py` / `patch_cm36686_i2c.py` |
-| 中断 | EINT 触发方式不对，永远收不到中断 | `patch_alsps_eint.py` |
-| **驱动** | **实际硬件是 AP3220，不是 CM36686** | **`patch_alsps_ap3220.py`（根因修复）** |
-| **驱动 / HAL 协议** | **驱动用 EV_REL 上报 status，HAL 只认 EV_ABS，每 250ms 报一次 unknown event 丢弃数据，lux 恒 0** | **改内核 alsps.c：status/value 均改为 input_report_abs()，capability 改 EV_ABS** |
-最终确认：这块板子的光感芯片实际是 **AP3220**，与内核里写的 CM36686 不是同一颗。补丁新增了 AP3220 的驱动并关掉 CM36686 的误匹配，光感才真正开始出数。
-
----
-
-### 5. 摄像头（前置 + 后置）
-
-**问题**：社区树里相机只剩 MTK 的框架，板子上的 sensor、镜头马达驱动和上电表都没有，`mt_cam.c` 用的还是 cappu 的表。后摄是 S5K3L6，前摄是 SP2509，对焦马达 FP5510AF。
-
-**修复**（主要由 `scripts/patch_camera.py` 在编译前铺进去）：
+内核侧主要是 `patch_camera.py` 在编译前铺进去的：
 
 - `kernel-patches/camera/imgsensor/` 补了 `s5k3l6_mipi_raw`（后摄）、`sp2509_mipi_raw`（前摄）、`gc2375_mipi_raw` 三个 sensor 驱动，镜头马达 `lens/fp5510af/` 也一起补上。驱动名要和 7.0 HAL 对上：`s5k3l6mipiraw`、`sp2509mipiraw`、`gc2375mipi_raw`。
 - `kernel-patches/camera/mt_cam_h3000s.c` 换成 H3000S 的上电时序和 I2C 号：主摄 i2c-4，前摄 i2c-7。前摄供电按原厂 3.18.35 的 `PowerOnList #4` 走，sub 口同时开 MCLK1、MCLK2（前摄时钟接在 MCLK1）。
@@ -114,184 +128,85 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 **还没完全好**：CAM_CAL/EEPROM 里的模组校准数据读不出来（`ERR_NO_SHADING`），只影响 AWB / shading 的微调，不影响出图。FP5510AF 已经被 HAL 选中（`CurrLensId=0x5510`）。
 
----
-
-## 全部内核补丁
-
-前面展开讲的是最直观的五项，其余补丁按子系统列在下面。这些都是 `scripts/patch_*.py`，`scripts/build.sh` 每次编译前会跑；带“诊断”字样的只加日志，不改行为。
-
-### 触摸、按键、外壳
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_gt911_touch.py` | 修 GT911 触摸的分辨率和校准矩阵（之前 Y 报负数，系统直接丢掉） |
-| `patch_gt911_keys.py` | 启用 GT911 的实体触摸键：返回 / 主页 / 多任务 |
-| `patch_gt911_gesture.py` | 熄屏双击唤醒（doze gesture） |
-| `patch_kpd_hall.py` | 霍尔皮套：合盖熄屏、开盖亮屏 |
-
-### 屏幕
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_boe_lcm.py` | 装原厂 NT35523 BOE 屏驱（H3000S 的双 DSI 面板驱动） |
-| `patch_display_boot_flicker.py` | 把 `primary_display_init` 的显示路径配置和 CMDQ 启动挪到 `disp_lcm_init` 之后，修开机第一屏花屏 |
-
-### 耳机、外放和 ACCDET
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_audio_extpa.py` | 恢复原厂外放功放使能；插耳机时不开外放 |
-| `patch_accdet_evsw.py` | ACCDET 上报 EV_SW，耳机插拔能被 WiredAccessoryManager 收到 |
-| `patch_accdet_eint_polarity.py` | 按 DTS 把 ACCDET 的 EINT 初始极性设成低有效，避免没插耳机也乱报 |
-| `patch_accdet_mic_debounce.py` | 恢复原厂耳机麦克风 debounce0 参数 |
-
-### 光感 / 距离传感器
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_sensors.py` | 打开 LIS3DH 加速度计和 CM36686 驱动 |
-| `patch_cm36686_i2c.py` | 补 `I2C_MASK_FLAG` / `I2C_WR_FLAG` / `I2C_RS_FLAG` 的兼容定义，让 cm36686 编得过 |
-| `patch_cm36686_dts.py` | DTS 里找不到 alsps 节点时保留静态配置，避免初始化失败 |
-| `patch_alsps_eint.py` | 修 EINT 配置，让光感/距离驱动能 probe 并收到中断 |
-| `patch_alsps_ap3220.py` | 按本机实际芯片 AP3220 改驱动（原厂内部名 ap3xx6） |
-| `patch_alsps_abs.py` | 光感 status/value 从 EV_REL 改回 EV_ABS，HAL 才认得 |
-
-### 电池 / 充电
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_battery_fgadc.py` | 让 MT6397 FGADC 驱动参与编译，修电池容量为 0% |
-| `patch_battery_soc.py` | 修 SOC 计算（原来把读库仑计的返回值直接当电量） |
-| `patch_battery_ever100.py` | 恢复原厂 ever_100 满电锁，修 99% 拔电掉到 70% |
-| `patch_battery_rtc.py` | 恢复 RTC 电量保存，修重启跳变、充不满 |
-| `patch_ever100_fullfix.py` | 充满时补置 `bat_full`，修 ever_100 锁失效 |
-| `patch_battery_meter_reset.py` | 恢复 `battery_meter_reset()`（原来被注成空函数），修满电卡 82% |
-| `patch_cv_4350.py` | 充电截止电压 4.2V → 4.35V（按电池规格） |
-| `patch_battery_qmax.py` | 电池容量改成真实值 7200mAh |
-| `patch_battery_ocv.py` | OCV/R 曲线换回 S3 Pro 原厂数据（之前借的是 p1v1 的） |
-| `patch_battery_temp_scale.py` | 电池温度换算成 power_supply 的 0.1°C 单位 |
-| `patch_battery_aging_helpers.py` | 补 `reset_parameter_car()` 定义，aging 打开后能编译 |
-| `patch_vindpm.py` | VINDPM 4.60V → 4.36V，修电脑 USB 口只给 100mA |
-| `patch_cappu_kpoc.py` | 从 cappu 移植关机充电支持：`/proc/cmdline` 打开时再取（让 init 能看到 `androidboot.mode=charger`），battery 探针时加 wake_lock |
-| `patch_offline_charge.py` | 修 boot ramdisk 的关机充电服务路径 `/sbin/healthd` → `/sbin/charger` |
-| `patch_fg_current_debug.py` | 临时诊断：把 FGADC 电流原始寄存器 (0x628) 和中间量打进日志，只加日志 |
-| `patch_dod_debug.py` | 临时诊断：在已执行的日志里补 DOD 全参数，只加日志 |
-
 ### 视频硬解
 
-| 补丁 | 作用 |
-|---|---|
-| `patch_vcodec_clk.py` | 给 MT8173 VPU 硬解补时钟，修 4K 播几秒就卡 / 黑屏 |
-| `patch_vcodec_irq.py` | 在 probe 阶段补 VDEC/VENC 中断号映射，让安全视频路径之外能正常收中断 |
+这块修了很久，最后能硬解靠三处一起对上：
+
+- 内核：`patch_vcodec_irq.py` 在 `vcodec_probe()` 里重新映射 VDEC/VENC 中断（module_init 时中断控制器还没就绪，IRQ 会映射成 0）；`patch_vcodec_clk.py` 用 `of_clk_get_from_provider()` 把 vcodecpll / vdec_sel 的时钟打开（默认开，`VCODEC_CLK_FIX=0` 可关掉做对照）。
+- 启动属性：`patch_ramdisk.py` 把 `ro.mtk_sec_video_path_support` 设成 0，不再走安全视频路径（这条路的 TEE/VPU 初始化在 8.1 上过不去）。
+- 系统库：`systemfix/` 里有配套的 32 位 `libstagefrighthw.so`、`libgralloc_extra.so`、`libgui_ext.so` 等 OMX / gralloc 库。
+
+修通后 VLC 走 VPU 硬解，4K H.264 有解码帧数，不再掉回 ffmpeg。中间被误判过好几次，完整调查和实测数据在 `docs/视频硬解调查全记录.md`。
 
 ### 蓝牙
 
-| 补丁 | 作用 |
-|---|---|
-| `patch_bt_bluez.py` | 把 STP 蓝牙通道切到 BlueZ(H4) 模式，让 8.1 的 H4Protocol 能处理数据 |
-| `patch_bt_h4_merge.py` | 修 MT6630 蓝牙 H4 分包问题（把被拆开的 HCI 包拼回去，去掉了诊断日志） |
+8.1 的 HIDL HAL 在 H4 模式下会把一条 HCI 命令拆成两次 `write`，MT6630 的 STP 固件收到两个残缺包就 ASSERT、复位、HCI 超时，然后无限重启。`patch_bt_h4_merge.py` 在 `BT_write` 里把被拆开的包重新拼起来，现在默认的 MTK 私有帧模式就能正常用蓝牙。`patch_bt_bluez.py` 是当时把 STP 切到 BlueZ/H4 的实验，默认不启用，只有 `S3PRO_BT_BLUEZ=1` 时才编进去。
 
-### 相机
+### Binder 和 ramdisk
 
-| 补丁 | 作用 |
-|---|---|
-| `patch_camera.py` | 装 H3000S 相机驱动、传感器表和 cam_cal，详见上面“摄像头”一节 |
+`patch_binder_modern.py` 把 cappu 的现代 binder（binder_alloc）搬过来，Android 8.1 的 hwbinder / vndbinder 都要靠它。
 
-### 内置麦克风
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_qlspi_eos3.py` | 装 QuickLogic EOS S3 的 QLSPI 驱动；后来在它上面补了 `ql_voice`，用来接通内置麦克风 |
-
-### 其他
-
-| 补丁 | 作用 |
-|---|---|
-| `patch_binder_modern.py` | 把 cappu 的现代 binder 驱动（binder_alloc）搬过来，8.1 必需 |
-| `patch_ramdisk.py` | 改 boot ramdisk 属性：默认关掉 adb 授权（`ro.adb.secure=0`），方便抓日志 |
+`patch_ramdisk.py` 改 boot.img 里 ramdisk 的属性，不动内核：默认写 `ro.adb.secure=0`、`persist.adb.notify=0`（屏不亮的时候没法点“允许 USB 调试”，这样可以先抓日志），编译时还会用它写 `ro.mtk_sec_video_path_support=0`。
 
 ---
 
 ## 系统侧配套（不在内核里）
 
-有几项只改内核是不够的，`systemfix/` 里还带着对应的系统库/HAL：
+以下这些是 `systemfix/` 里的 HAL / 库 / init 改动，缺了它们摄像头、麦克风、视频硬解仍然不行。完整的清单在 `systemfix/manifest.txt`，用法看 `systemfix/README.md`。
 
-| 范围 | 文件 | 作用 |
+| 模块 | 主要文件 | 作用 |
 |---|---|---|
-| 相机 | `vendor/lib/hw/camera.mt8173.so`、`camera.mt8173_real.so` | HAL 包装库：补回 8.1 要的 `user` 回调参数，把预览 buffer 转成 7.0 `ANativeWindowBuffer` |
-| 相机 | `vendor/lib/libcam_compat.so` | `SensorManager` 等 7.0→8.1 符号/返回语义的 shim |
-| 传感器 | `lib64/libsensorservice.so` | 修 SensorService：传感器 HAL 的 poll 被 EINTR 打断时不再 abort system_server |
-| 麦克风 | `vendor/lib/hw/audio.primary.mt8173.so`（wrapper）、`audio.primary.mt8173_hw.so`（原厂 HAL）、`lib/libqlvoicecontrol.so` | audio HAL wrapper 和 QuickLogic 语音库，内建麦要靠它连到 S3 |
-| 麦克风 | `etc/init/qlvoice.rc`、`bin/qlvoice-fw.sh`、`etc/init/audioserver.rc` | 开机重试 S3 固件下载、设设备节点权限、给 audioserver 加 input 组 |
+| 相机 | `vendor/lib/hw/camera.mt8173.so`、`camera.mt8173_real.so` | HAL 包装库：补回 8.1 要的 `user` 回调参数，预览 buffer 转成 7.0 的 `ANativeWindowBuffer` |
+| 相机 | `vendor/lib/libcam_compat.so` | `SensorManager` 等 7.0 → 8.1 的符号 / 返回语义 shim |
+| 传感器 | `lib64/libsensorservice.so` | SensorService 的 poll 被 EINTR 打断时不再 abort system_server |
+| 麦克风 | `vendor/lib/hw/audio.primary.mt8173.so`（wrapper）、`audio.primary.mt8173_hw.so`（原厂 HAL）、`lib/libqlvoicecontrol.so` | audio HAL wrapper 和 QuickLogic 语音库，内置麦靠它连到 EOS S3 |
+| 麦克风 | `etc/init/qlvoice.rc`、`bin/qlvoice-fw.sh`、`etc/init/audioserver.rc` | 开机重试 S3 固件下载、设置设备节点权限、给 audioserver 加 input 组 |
+| 视频 | `libstagefrighthw.so`、`libgralloc_extra.so`、`libgui_ext.so` 等 | 配套的 32 位 OMX / gralloc / GUI 库 |
 
 ---
 
-## 目前的遗留问题
+## 还没收尾的
 
 | 项 | 状态 | 说明 |
 |---|---|---|
 | **摄像头 CAM_CAL** | ⚠️ 能用，校准未通 | 前后双摄出图正常；CAM_CAL/EEPROM 的模组校准数据读不出来（`ERR_NO_SHADING`），只影响 AWB / shading 的微调 |
-| **通话降噪** | ⚠️ 未启用 | `audio_effects.conf` 里的 AEC/NS/AGC 还留着注释：启用会在 Android 8.1 的 `AudioPolicyEffects` 里空指针崩溃。和录音本身无关 |
-
-屏幕上电和开机首屏的问题已经解决，别再看旧的“屏初始化不可行 / skip_teardown 兜底”结论了：现在用的是原厂 nt35523 LCM 真驱动（旧兜底已经删掉），首屏 RDMA0 underflow 由 `patch_display_boot_flicker.py` 修掉，两次冷启动实测都是 0 次。视频硬解补上 vcodec 时钟/中断和 OMX 库后也正常，蓝牙也可以正常用。
+| **通话降噪** | ⚠️ 未启用 | `audio_effects.conf` 里 AEC/NS/AGC 还留着注释：启用会在 Android 8.1 的 `AudioPolicyEffects` 里空指针崩溃。和录音本身无关 |
 
 ---
 
-## Contribution
+## 构建和校验
 
-这个内核不是我一个人从零写的，它站在很多人的肩膀上：
+全部在 GitHub Actions 上编译，不在本地改二进制。到 Actions 页面手动触发 `build-s3pro-kernel`，保持默认输入即可（`kernel_repo=Haoduo9/android_kernel_bbk_h3000s`、`kernel_branch=lineage-15.1-h3000s`、`defconfig=h3000s_defconfig`、`toolchain=gcc49`）；`dry_run=true` 只检查源码和配置不编译，第一次接新树可以先跑这个。
 
-### 上游
+编译成功后，artifact `s3pro-kernel-<run_number>` 里有 `boot.img`、`Image*`、`*.sha256`、`build-info.txt` 和 `build.log`。这个工作流只手动触发，不会因为改了文档就自动跑。
 
-- **[@Haoduo9](https://github.com/Haoduo9)** — `android_kernel_bbk_h3000s` 的作者。
-  这棵 H3000S 移植树是整个工作的地基：MT8173 的板级支持、defconfig、DTB、
-  LineageOS 15.1 的设备树适配，都来自他的仓库。没有这个移植树，S3 Pro 根本进不了 8.1。
-
-- **[@LINGJP](https://github.com/LINGJP)** — EEBBK MTK 平台源码仓库 [EEBBK_MTK_platforms](https://github.com/LINGJP/EEBBK_MTK_platforms) 的作者。H3000S 耳机孔的修复，就是从他仓库里找到的办法。
-  这个仓库里还留着不少原厂的平台资料，早期找 H3000S 基线时帮了不少忙。
-
-- **[@XJLS-PBHC](https://github.com/XJLS-PBHC)** — [android_kernel_eebbk_mt8176](https://github.com/XJLS-PBHC/android_kernel_eebbk_mt8176) 的作者。他放出了原厂 `nt35523_fhd_vdo_boe` 双 DSI LCM 驱动，屏幕才能按真驱动初始化，不用再靠 `skip_teardown` 兜底。
-
-- **LineageOS 团队** — 15.1 的框架层、HAL 接口、以及 MT8173 相关的基础适配。
-
-### 本仓库新增
-
-- **编译期补丁体系** — `scripts/build.sh` + `kernel-patches/`，
-  把上述所有硬件修复做成可复现的源码补丁（不替换二进制、不 port boot.img）。
-- **40 个内核补丁脚本** — 覆盖显示、触摸、电池、传感器、光感、摄像头、麦克风、vcodec、binder、ramdisk。
-- **调查记录** — `docs/` 下的蓝牙、视频硬解、自动亮度等完整排查过程，
-  记录了什么可行、什么不可行、为什么。
-
-### 如何贡献
-
-如果你也在折腾 MT8173 / H3000S 或类似的 MTK 老设备：
-
-- 发现补丁有误 → 提 Issue，附内核日志（`dmesg`）
-- 有新硬件适配 → PR 到 `kernel-patches/`，每个补丁一个脚本
-- 有其它机型或固件的适配经验 → 也欢迎提 Issue / PR
-
----
-
-## 构建方式
-
-全部在 GitHub Actions 上云编译，不做本地二进制修改：
+系统包在本地打：
 
 ```bash
-# 触发 build-kernel workflow
-# 输入 → 输出 boot.img + Image.gz + build-info.txt + build.log
+python scripts/pack_systemfix.py --verify
+python scripts/pack_systemfix.py --pack    # 生成 out/s3pro-systemfix.zip
 ```
 
-关键环境变量：
-
-| 变量 | 默认 | 作用 |
-|---|---|---|
-| `S3PRO_BT_BLUEZ` | `0` | 蓝牙 STP 模式（0=MTK 私有帧，1=BlueZ/H4） |
+校验别抄文档里的哈希：每次构建产物的 `boot.sha256` / `kernel.sha256` 才是当次的准确值，刷之前对一下就行。`scripts/build.sh` 里还有各类 `[verify]` 自检，改补丁的时候建议一起看。
 
 ---
 
-## 校验
+## 贡献者
 
-每次 Actions 的 artifact 里都有 `boot.sha256`、`kernel.sha256` 和 `build-info.txt`，刷之前直接对一下。README 不写死哈希了——之前贴的那组是 2026-11-20 的，早就不对了。
+这棵树站了很多人的肩膀上。
+
+- **[@Haoduo9](https://github.com/Haoduo9)** — `android_kernel_bbk_h3000s` 的作者。H3000S 的移植树是整个工作的地基：MT8173 的板级支持、defconfig、DTB、LineageOS 15.1 的设备树适配都来自他。没有这棵树，S3 Pro 根本进不了 8.1。
+- **[@LINGJP](https://github.com/LINGJP)** — EEBBK MTK 平台源码仓库 [EEBBK_MTK_platforms](https://github.com/LINGJP/EEBBK_MTK_platforms) 的作者。H3000S 耳机孔的修复是从他仓库里找到的办法。
+- **[@XJLS-PBHC](https://github.com/XJLS-PBHC)** — [android_kernel_eebbk_mt8176](https://github.com/XJLS-PBHC/android_kernel_eebbk_mt8176) 的作者。他放出了原厂 `nt35523_fhd_vdo_boe` 双 DSI LCM 驱动，屏幕才能按真驱动初始化，不用再靠 `skip_teardown` 兜底。
+- **LineageOS 团队** — 15.1 的框架层、HAL 接口，以及 MT8173 相关的基础适配。
+
+本仓库新增的主要是这些：
+
+- 编译期补丁体系 `scripts/build.sh` + `kernel-patches/`，把硬件修复都做成可复现的源码补丁，不替换现成 boot.img。
+- 40 个内核补丁脚本，以及 `systemfix/` 里的系统库 / HAL 配套。
+- `docs/` 里的调查记录：蓝牙、视频硬解、自动亮度、屏幕、显示、电池等，什么可行、什么不可行、为什么，都在里面。
+
+如果你也在折腾 MT8173 / H3000S 或类似的 MTK 老设备，欢迎提 Issue 或 PR：发现补丁有误，请附 `dmesg`；有新硬件适配，PR 到 `kernel-patches/`；有其它机型或固件的适配经验也可以来聊。
 
 ---
 
