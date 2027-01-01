@@ -121,6 +121,55 @@ def patch_text_file(tree, rel, fn):
         print("  unchanged %s" % rel)
 
 
+
+def patch_kd_sensorlist_rawscan(tree):
+    """S3PRO_CAMERA: raw i2c bus scan helper (bring-up diagnostics).
+
+    Adds kd_cam_i2c_bus_debug_scan(socket) to kd_sensorlist.c. Sweeps
+    addresses 0x08-0x77 on the camera i2c client and logs ACK status and raw
+    bytes so we can tell whether anything answers on the front-camera bus.
+    Called from mt_cam kdCISModulePowerOn after power-on.
+    """
+    path = os.path.join(tree, "drivers/misc/mediatek/imgsensor/src/mt8173/kd_sensorlist.c")
+    text = read_text(path)
+    if "kd_cam_i2c_bus_debug_scan" in text:
+        print("  kd_sensorlist.c: raw i2c scan already present")
+        return
+    anchor = "static struct i2c_client *g_pstI2Cclient2;"
+    assert anchor in text, "kd_sensorlist.c: g_pstI2Cclient2 anchor not found"
+    block = anchor + """
+
+/* S3PRO_CAMERA: raw i2c bus scan (bring-up diagnostics).
+ * Sweeps 0x08-0x77 and logs ACK status + raw data. socket: 1=main, 2=sub. */
+void kd_cam_i2c_bus_debug_scan(int socket)
+{
+	struct i2c_client *cli = (socket == 1) ? g_pstI2Cclient : g_pstI2Cclient2;
+	int a, ret;
+	u8 buf[2];
+	u8 saved = cli->addr;
+	char tag = (socket == 1) ? 'M' : 'S';
+
+	if (!cli)
+		return;
+	for (a = 0x08; a <= 0x77; a++) {
+		cli->addr = a;
+		ret = i2c_master_send(cli, "\x00", 1);
+		if (ret < 0) {
+			pr_err("[gpw-i2cscan][%c] 0x%02x NACK send=%d\n", tag, a, ret);
+			continue;
+		}
+		buf[0] = 0; buf[1] = 0;
+		ret = i2c_master_recv(cli, buf, 2);
+		pr_err("[gpw-i2cscan][%c] 0x%02x ACK recv=%d data %02x%02x\n",
+		       tag, a, ret, buf[0], buf[1]);
+	}
+	cli->addr = saved;
+}
+EXPORT_SYMBOL(kd_cam_i2c_bus_debug_scan);"""
+    write_text(path, text.replace(anchor, block, 1))
+    print("  kd_sensorlist.c: added kd_cam_i2c_bus_debug_scan")
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     dry = "--dry-run" in sys.argv
@@ -184,6 +233,7 @@ def main():
     shutil.copyfile(os.path.join(src, "camera_hw_inc", "kd_camera_hw.h"),
                     os.path.join(chw_dst, "kd_camera_hw.h"))
     print("  copied imgsensor/src/mt8173/camera_hw/kd_camera_hw.h")
+    patch_kd_sensorlist_rawscan(tree)
     # 2c) mt_cam.c：8.1 树里是 cappu 的传感器上电表/总线号（3/3），H3000S 必须换掉
     shutil.copyfile(os.path.join(src, "mt_cam_h3000s.c"), os.path.join(chw_dst, "mt_cam.c"))
     print("  replaced imgsensor/src/mt8173/camera_hw/mt_cam.c (H3000S power sequences, i2c 4/7)")

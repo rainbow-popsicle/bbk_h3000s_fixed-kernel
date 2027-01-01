@@ -203,6 +203,9 @@ BOOL hwpowerdown(PowerInformation pwInfo, char *mode_name)
 }
 
 
+/* S3PRO_CAMERA diagnostics (kd_sensorlist.c) */
+extern void kd_cam_i2c_bus_debug_scan(int socket);
+
 int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 						char *currSensorName, BOOL On, char *mode_name)
 {
@@ -242,6 +245,7 @@ int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 						return -EIO;
 					}
 				}
+				kd_cam_i2c_bus_debug_scan(pinSetIdx == 0 ? 1 : 2);
 				return 0;
 			}
 		}
