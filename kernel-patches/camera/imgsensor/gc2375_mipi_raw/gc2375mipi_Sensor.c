@@ -41,7 +41,7 @@
 #define LOG_1 LOG_INF("gc2375,MIPI 1LANE\n")
 /****************************   Modify end    *******************************************/
 
-#define LOG_INF(format, args...)    pr_debug(PFX "[%s] " format, __FUNCTION__, ##args)
+#define LOG_INF(format, args...)    pr_err(PFX "[%s] " format, __FUNCTION__, ##args)
 
 #define gc2375_MIPI_USE_OTP
 
@@ -849,26 +849,41 @@ static kal_uint32 set_test_pattern_mode(kal_bool enable)
 * GLOBALS AFFECTED
 *
 *************************************************************************/
+/* S3PRO_CAMERA: scan candidate i2c write ids for H3000S front cam */
+static const kal_uint16 gc2375_addr_scan[] = {
+	0x60, 0x30, 0x36, 0x20, 0x6c, 0x7a, 0x5a, 0x6a, 0x6d, 0x2e, 0x7c, 0xff
+};
+
+static kal_uint16 gc2375_find_write_id(kal_uint32 target)
+{
+	kal_uint16 i = 0;
+	kal_uint32 sid = 0;
+	while (gc2375_addr_scan[i] != 0xff) {
+		spin_lock(&imgsensor_drv_lock);
+		imgsensor.i2c_write_id = gc2375_addr_scan[i];
+		spin_unlock(&imgsensor_drv_lock);
+		sid = ((read_cmos_sensor(0xf0) << 8) | read_cmos_sensor(0xf1));
+		pr_err(PFX "[gpw-scan] write_id 0x%x -> id 0x%x\n", gc2375_addr_scan[i], sid);
+		if (sid == target)
+			return gc2375_addr_scan[i];
+		i++;
+	}
+	return 0;
+}
+
 static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 {
     kal_uint8 i = 0;
     kal_uint8 retry = 2;
 
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
-        spin_lock(&imgsensor_drv_lock);
-        imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
-        spin_unlock(&imgsensor_drv_lock);
-        do {
-            *sensor_id = return_sensor_id();
-            if (*sensor_id == imgsensor_info.sensor_id) {
-                LOG_INF("i2c write id: 0x%x, sensor id: 0x%x\n", imgsensor.i2c_write_id,*sensor_id);
-                return ERROR_NONE;
-            }
-            LOG_INF("Read sensor id fail, write id: 0x%x, id: 0x%x\n", imgsensor.i2c_write_id,*sensor_id);
-            retry--;
-        } while(retry > 0);
-        i++;
-        retry = 2;
+    {
+        kal_uint16 found = gc2375_find_write_id(imgsensor_info.sensor_id);
+        if (found != 0) {
+            *sensor_id = imgsensor_info.sensor_id;
+            LOG_INF("i2c write id: 0x%x, sensor id: 0x%x\n", found, *sensor_id);
+            return ERROR_NONE;
+        }
+        *sensor_id = 0;
     }
     if (*sensor_id != imgsensor_info.sensor_id) {
         // if Sensor ID is not correct, Must set *sensor_id to 0xFFFFFFFF
@@ -902,23 +917,12 @@ static kal_uint32 open(void)
     kal_uint32 sensor_id = 0;
     LOG_1;
 
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
-        spin_lock(&imgsensor_drv_lock);
-        imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
-        spin_unlock(&imgsensor_drv_lock);
-        do {
-            sensor_id = return_sensor_id();
-            if (sensor_id == imgsensor_info.sensor_id) {
-                LOG_INF("i2c write id: 0x%x, sensor id: 0x%x\n", imgsensor.i2c_write_id,sensor_id);
-                break;
-            }
-            LOG_INF("Read sensor id fail, write id: 0x%x, id: 0x%x\n", imgsensor.i2c_write_id,sensor_id);
-            retry--;
-        } while(retry > 0);
-        i++;
-        if (sensor_id == imgsensor_info.sensor_id)
-            break;
-        retry = 2;
+    {
+        kal_uint16 found = gc2375_find_write_id(imgsensor_info.sensor_id);
+        if (found != 0) {
+            sensor_id = imgsensor_info.sensor_id;
+            LOG_INF("open i2c write id: 0x%x\n", found);
+        }
     }
     if (imgsensor_info.sensor_id != sensor_id)
         return ERROR_SENSOR_CONNECT_FAIL;

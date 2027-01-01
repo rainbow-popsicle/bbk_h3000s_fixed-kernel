@@ -42,7 +42,7 @@
 #define LOG_2 LOG_INF("preview 1280*960@30fps,420Mbps/lane; video 1280*960@30fps,420Mbps/lane; capture 5M@15fps,420Mbps/lane\n")
 /****************************   Modify end    *******************************************/
 
-#define LOG_INF(format, args...)    pr_debug(PFX "[%s] " format, __FUNCTION__, ##args)
+#define LOG_INF(format, args...)    pr_err(PFX "[%s] " format, __FUNCTION__, ##args)
 
 static DEFINE_SPINLOCK(imgsensor_drv_lock);
 
@@ -550,26 +550,43 @@ static void slim_video_setting(void)
 * GLOBALS AFFECTED
 *
 *************************************************************************/
+/* S3PRO_CAMERA: scan known sensor i2c write ids (8-bit); H3000S DTS sub
+ * client is kd_camera_hw2@30 (7-bit 0x30 -> write id 0x60). */
+static const kal_uint16 sp2509_addr_scan[] = {
+	0x60, 0x30, 0x36, 0x20, 0x6c, 0x7a, 0x5a, 0x6a, 0x6d, 0x2e, 0x7c, 0xff
+};
+
+static kal_uint16 sp2509_find_write_id(kal_uint32 target)
+{
+	kal_uint16 i = 0;
+	kal_uint32 sid = 0;
+	while (sp2509_addr_scan[i] != 0xff) {
+		spin_lock(&imgsensor_drv_lock);
+		imgsensor.i2c_write_id = sp2509_addr_scan[i];
+		spin_unlock(&imgsensor_drv_lock);
+		write_cmos_sensor(0xfd, 0x00);
+		sid = ((read_cmos_sensor(0x02) << 8) | read_cmos_sensor(0x03));
+		pr_err(PFX "[gpw-scan] write_id 0x%x -> id 0x%x\n", sp2509_addr_scan[i], sid);
+		if (sid == target)
+			return sp2509_addr_scan[i];
+		i++;
+	}
+	return 0;
+}
+
 static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 {
     kal_uint8 i = 0;
     kal_uint8 retry = 2;
     //sensor have two i2c address 0x6c 0x6d & 0x21 0x20, we should detect the module used i2c address
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
-        spin_lock(&imgsensor_drv_lock);
-        imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
-        spin_unlock(&imgsensor_drv_lock);
-        do {
-            *sensor_id = return_sensor_id();
-            if (*sensor_id == imgsensor_info.sensor_id) {
-                LOG_INF("gpw i2c write id: 0x%x, sensor id: 0x%x\n", imgsensor.i2c_write_id,*sensor_id);
-                return ERROR_NONE;
-            }
-            LOG_INF("gpw Read sensor id fail, write id:0x%x id: 0x%x\n", imgsensor.i2c_write_id,*sensor_id);
-            retry--;
-        } while(retry > 0);
-        i++;
-        retry = 2;
+    {
+        kal_uint16 found = sp2509_find_write_id(imgsensor_info.sensor_id);
+        if (found != 0) {
+            *sensor_id = imgsensor_info.sensor_id;
+            LOG_INF("gpw i2c write id: 0x%x, sensor id: 0x%x\n", found, *sensor_id);
+            return ERROR_NONE;
+        }
+        *sensor_id = 0;
     }
     if (*sensor_id != imgsensor_info.sensor_id) {
         // if Sensor ID is not correct, Must set *sensor_id to 0xFFFFFFFF
@@ -605,23 +622,12 @@ static kal_uint32 open(void)
     LOG_2;
 
     //sensor have two i2c address 0x6c 0x6d & 0x21 0x20, we should detect the module used i2c address
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
-        spin_lock(&imgsensor_drv_lock);
-        imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
-        spin_unlock(&imgsensor_drv_lock);
-        do {
-            sensor_id = return_sensor_id();
-            if (sensor_id == imgsensor_info.sensor_id) {
-                LOG_INF("gpw i2c write id: 0x%x, sensor id: 0x%x\n", imgsensor.i2c_write_id,sensor_id);
-                break;
-            }
-            LOG_INF("gpw Read sensor id fail, write id:0x%x id: 0x%x\n", imgsensor.i2c_write_id,sensor_id);
-            retry--;
-        } while(retry > 0);
-        i++;
-        if (sensor_id == imgsensor_info.sensor_id)
-            break;
-        retry = 2;
+    {
+        kal_uint16 found = sp2509_find_write_id(imgsensor_info.sensor_id);
+        if (found != 0) {
+            sensor_id = imgsensor_info.sensor_id;
+            LOG_INF("gpw open i2c write id: 0x%x\n", found);
+        }
     }
     if (imgsensor_info.sensor_id != sensor_id)
         return ERROR_SENSOR_CONNECT_FAIL;

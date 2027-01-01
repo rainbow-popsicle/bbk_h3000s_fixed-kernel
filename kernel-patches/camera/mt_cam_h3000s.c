@@ -125,7 +125,7 @@ BOOL hwpoweron(PowerInformation pwInfo, char *mode_name)
 	case PDN:
 	case LDO:
 	{
-		PK_DBG("Set GPIO pin(%d): %d\n", pwInfo.PowerType, pwInfo.Voltage);
+		PK_INF("Set GPIO pin(%d): %d\n", pwInfo.PowerType, pwInfo.Voltage);
 		mtkcam_gpio_set(pinSetIdx, pwInfo.PowerType, pwInfo.Voltage);
 	}
 	break;
@@ -134,10 +134,10 @@ BOOL hwpoweron(PowerInformation pwInfo, char *mode_name)
 	case SensorMCLK:
 	{
 		if (pinSetIdx == 0) {
-			PK_DBG("Sensor MCLK1 On");
+			PK_INF("Sensor MCLK1 On");
 			ISP_MCLK1_EN(TRUE);
 		} else if (pinSetIdx == 1)	{
-			PK_DBG("Sensor MCLK2 On");
+			PK_INF("Sensor MCLK2 On");
 			ISP_MCLK2_EN(TRUE);
 		}
 	}
@@ -186,10 +186,10 @@ BOOL hwpowerdown(PowerInformation pwInfo, char *mode_name)
 	case SensorMCLK:
 	{
 		if (pinSetIdx == 0) {
-			PK_DBG("Sensor MCLK1 OFF");
+			PK_INF("Sensor MCLK1 OFF");
 			ISP_MCLK1_EN(FALSE);
 		} else if (pinSetIdx == 1)	{
-			PK_DBG("Sensor MCLK2 OFF");
+			PK_INF("Sensor MCLK2 OFF");
 			ISP_MCLK2_EN(FALSE);
 		}
 	}
@@ -226,13 +226,13 @@ int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 	if (On) {
 		for (pwListIdx = 0; pwListIdx < 16; pwListIdx++) {
 			if (PowerOnList.PowerSeq[pwListIdx].SensorName == NULL) {
-				PK_DBG("No power sequence for %s\n", currSensorName);
+				PK_ERR("No power sequence for %s\n", currSensorName);
 				return -ENODEV;
 			}
 			if (0 == strcmp(PowerOnList.PowerSeq[pwListIdx].SensorName, currSensorName)) {
 				int pwIdx;
 
-				PK_DBG("Power ON %s (pinSetIdx=%d, socket=%d)\n",
+				PK_INF("Power ON %s (pinSetIdx=%d, socket=%d)\n",
 						currSensorName, pinSetIdx, SensorIdx);
 				for (pwIdx = 0; pwIdx < 12; pwIdx++) {
 					if (PowerOnList.PowerSeq[pwListIdx].PowerInfo[pwIdx].PowerType == VDD_None)
