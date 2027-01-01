@@ -1491,10 +1491,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
             *feature_return_para_32 = imgsensor_info.checksum_value;
             *feature_para_len=4;
             break;
-        case SENSOR_FEATURE_GET_SENSOR_ID:
-            *feature_return_para_32 = imgsensor_info.sensor_id;
-            *feature_para_len=4;
-            break;
+        /* S3PRO_CAMERA: SENSOR_FEATURE_GET_SENSOR_ID not defined in 3.18.119 headers */
         case SENSOR_FEATURE_SET_FRAMERATE:
             LOG_INF("current fps :%d\n", (UINT32)*feature_data);
             spin_lock(&imgsensor_drv_lock);
