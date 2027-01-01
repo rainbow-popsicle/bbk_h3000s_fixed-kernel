@@ -139,7 +139,8 @@ def main():
             return fail("缺少 %s/imgsensor/%s" % (src, d))
     for f in [os.path.join("lens", LENS_DIR, "FP5510AF.c"),
               os.path.join("cam_cal_inc", "cam_cal.h"),
-              os.path.join("cam_cal_inc", "cam_cal_define.h")]:
+              os.path.join("cam_cal_inc", "cam_cal_define.h"),
+              os.path.join("camera_hw_inc", "kd_camera_hw.h")]:
         if not os.path.isfile(os.path.join(src, f)):
             return fail("缺少 %s" % os.path.join(src, f))
 
@@ -175,6 +176,13 @@ def main():
             print("  replaced cam_cal/inc/%s (%d -> %d bytes)" % (f, len(old), len(new)))
         else:
             print("  unchanged cam_cal/inc/%s" % f)
+
+    # 2b) kd_camera_hw.h（legacy 驱动 include 的兼容头；8.1 树 DTS 化后缺失）
+    chw_dst = os.path.join(img_dst, "camera_hw")
+    os.makedirs(chw_dst, exist_ok=True)
+    shutil.copyfile(os.path.join(src, "camera_hw_inc", "kd_camera_hw.h"),
+                    os.path.join(chw_dst, "kd_camera_hw.h"))
+    print("  copied imgsensor/src/mt8173/camera_hw/kd_camera_hw.h")
 
     # 3) kd_imgsensor.h
     def patch_kd_h(t):
