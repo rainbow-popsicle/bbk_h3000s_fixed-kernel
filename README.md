@@ -11,9 +11,9 @@
 
 这棵内核是在社区 H3000S 移植树的基础上，补齐 **S3 Pro 这块板子在 Android 8.1 下跑不起来的硬件驱动**。
 
-原厂只提供了 Android 7.0 的内核，社区移植树虽然能开机，但屏幕、触摸、电池、传感器、光感、视频编解码等外设都不工作。本内核通过**编译期打补丁**（`scripts/build.sh` + `kernel-patches/`）逐项修复，全部可复现——不做二进制替换，每次从源码重新编译。
+原厂只提供了 Android 7.0 的内核，社区移植树虽然能开机，但屏幕、触摸、电池、传感器、光感、摄像头、视频编解码等外设都不工作。本内核通过**编译期打补丁**（`scripts/build.sh` + `kernel-patches/`）逐项修复，全部可复现——不做二进制替换，每次从源码重新编译。
 
-核心修复四项：
+核心修复五项：
 
 | # | 修复 | 用户可感知的效果 |
 |---|---|---|
@@ -21,10 +21,11 @@
 | 2 | 电量百分比 | 电量显示正确（不再减半 / 乱跳） |
 | 3 | 加速度计 | 屏幕自动旋转 |
 | 4 | 自动亮度 | 环境光可读，亮度能随光线变化 |
+| 5 | 前后摄像头 | 后摄 S5K3L6、前摄 SP2509 都能打开拍照 |
 
 ---
 
-## 四项核心修复详解
+## 核心修复详解
 
 ### 1. 底部三大金刚键
 
@@ -91,6 +92,30 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ---
 
+### 5. 摄像头（前置 + 后置）
+
+**问题**：社区树里相机只剩 MTK 的框架，板子上的 sensor、镜头马达驱动和上电表都没有，`mt_cam.c` 用的还是 cappu 的表。后摄是 S5K3L6，前摄是 SP2509，对焦马达 FP5510AF。
+
+**修复**（主要由 `scripts/patch_camera.py` 在编译前铺进去）：
+
+- `kernel-patches/camera/imgsensor/` 补了 `s5k3l6_mipi_raw`（后摄）、`sp2509_mipi_raw`（前摄）、`gc2375_mipi_raw` 三个 sensor 驱动，镜头马达 `lens/fp5510af/` 也一起补上。驱动名要和 7.0 HAL 对上：`s5k3l6mipiraw`、`sp2509mipiraw`、`gc2375mipi_raw`。
+- `kernel-patches/camera/mt_cam_h3000s.c` 换成 H3000S 的上电时序和 I2C 号：主摄 i2c-4，前摄 i2c-7。前摄供电按原厂 3.18.35 的 `PowerOnList #4` 走，sub 口同时开 MCLK1、MCLK2（前摄时钟接在 MCLK1）。
+- `kdSensorList` 按原厂顺序注册：0 = S5K3L6（0x30c6，SensorInit），1 = S5K3L6 litearray 空槽（0x30c9，SensorInit=NULL），2 = SP2509（0x2509），3 = GC2375（0x2375）。1 号空槽不能省：7.0 HAL 的传感器表是按位置找的，SP2509 放到前面会被当成 litearray，或者把主摄挤到错的位置。
+- 补回原厂 `cam_cal` 头文件（`sensorID/deviceID` 字段和 compat ioctl），并在 `cam_cal_list.c` 给 S5K3L6 加了校准条目。
+- 这几个驱动都是从别的机器搬来的，还顺手修了 3.18.119 / GCC 4.9 下的编译问题：SP2509 的 C90 声明顺序和 return、FP5510AF 的 `stAF_MotorInfo` 类型，以及 GC2375 里这个老内核头文件没有的 `SENSOR_FEATURE_GET_SENSOR_ID`。
+
+**光改内核还不够**。ROM 自带的 32 位相机 HAL 还是 Android 7.0 的 blob，跟 8.1 的 `camera.device@1.0` 对接会崩。`systemfix/` 里也跟着改了几处：
+
+- `vendor/lib/hw/camera.mt8173.so` 现在是个薄 wrapper，原来的 7.0 HAL 改名成 `camera.mt8173_real.so`。8.1 的 `CameraDevice` 会解引用回调里的 `user`，MTK 7.0 的 `libcam.client.so` 却传 NULL —— wrapper 负责把这个 user 换回去。预览这边还要把 `dequeue_buffer` 返回的 8.1 buffer 槽位，包成 7.0 `StreamImgBuf` 认得的 `ANativeWindowBuffer` 形状，不然会踩空函数指针。
+- `vendor/lib/libcam_compat.so`：`SensorManager::getInstanceForPackage` 按 7.0 的返回引用语义实现（返回一个静态 dummy 指针），`getDefaultSensor` 直接返回 NULL，让 EIS 和激光辅助走“没有这个传感器”的分支。
+- `lib64/libsensorservice.so` 也打了个小补丁：传感器 HAL 的 poll 偶尔被 EINTR 打断时，原版 SensorService 会直接 abort system_server（开哔哩哔哩能撞上），现在改成跳回主循环继续等。这是系统库，和内核无关。
+
+**效果**：前后两个摄像头都能用，`dumpsys media.camera` 里有 2 个设备——Back 4208×3120、Front 1600×1200，实拍和冷启动复测都过了。详细过程见 `HANDOFF_CAMERA_FIX.md` 和 `HANDOFF_CAMERA_SUBCAM.md`。
+
+**还没完全好**：CAM_CAL/EEPROM 里的模组校准数据读不出来（`ERR_NO_SHADING`），只影响 AWB / shading 的微调，不影响出图。FP5510AF 已经被 HAL 选中（`CurrLensId=0x5510`）。
+
+---
+
 ## 其他内核修复（非用户直接感知，但必需）
 
 | 修复 | 补丁 | 说明 |
@@ -109,6 +134,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 |---|---|---|
 | **蓝牙** | ✅可用 | 卡在内核 WMT 层 `mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。需要 MT6630 芯片层资料。详见 `docs/蓝牙调查全记录.md` |
 | **视频硬解** | ✅已修复 | MT8173 的 vcodec 与 Android 8.1 框架层不兼容。详见 `docs/视频硬解调查全记录.md` |
+| **摄像头** | ✅可用 | 前后双摄正常出图；CAM_CAL/EEPROM 校准数据仍未读出（`ERR_NO_SHADING`），不影响出图 |
 | **屏初始化** | ❌ 不可行 | 目前尚未清楚这块屏幕的初始化方式，只能依赖lk首次初始化并关闭背光模拟熄屏效果
 ---
 
@@ -128,7 +154,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 - **编译期补丁体系** — `scripts/build.sh` + `kernel-patches/`，
   把上述所有硬件修复做成可复现的源码补丁（不替换二进制、不 port boot.img）。
-- **22 个内核补丁** — 覆盖显示、触摸、电池、传感器、光感、vcodec、binder、ramdisk。
+- **22 个内核补丁** — 覆盖显示、触摸、电池、传感器、光感、摄像头、vcodec、binder、ramdisk。
 - **调查记录** — `docs/` 下的蓝牙、视频硬解、自动亮度等完整排查过程，
   记录了什么可行、什么不可行、为什么。
 
@@ -168,4 +194,4 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 ---
 
-*内核 3.18.119+ · gcc 4.9 · 2026-11-20*
+*内核 3.18.119+ · gcc 4.9 · 2027-01-01*
