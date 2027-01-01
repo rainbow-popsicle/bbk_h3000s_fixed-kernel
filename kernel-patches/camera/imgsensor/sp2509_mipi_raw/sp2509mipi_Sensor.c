@@ -178,7 +178,9 @@ static kal_uint16 read_cmos_sensor(kal_uint32 addr)
     kal_uint16 get_byte=0;
     char pu_send_cmd[1] = {(char)(addr & 0xFF)};
 
-    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
+    /* S3PRO_CAMERA: kdSetI2CSpeed(200) breaks the camera_hw_bus2 i2c adapter -
+     * reads then ACK with 0x0000 (bring-up evidence: raw dump without speed
+     * change returns ID 0x2509 immediately). Keep the default bus speed. */ // Add this func to set i2c speed by each sensor
     iReadRegI2C(pu_send_cmd, 1, (u8*)&get_byte, 1, imgsensor.i2c_write_id);
 
     return get_byte;
@@ -188,7 +190,9 @@ static void write_cmos_sensor(kal_uint32 addr, kal_uint32 para)
 {
     char pu_send_cmd[2] = {(char)(addr & 0xFF), (char)(para & 0xFF)};
 
-    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
+    /* S3PRO_CAMERA: kdSetI2CSpeed(200) breaks the camera_hw_bus2 i2c adapter -
+     * reads then ACK with 0x0000 (bring-up evidence: raw dump without speed
+     * change returns ID 0x2509 immediately). Keep the default bus speed. */ // Add this func to set i2c speed by each sensor
     iWriteRegI2C(pu_send_cmd, 2, imgsensor.i2c_write_id);
 }
 
@@ -566,7 +570,7 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 	/* SP2509 (SuperPix) MCU needs boot time after power-on/reset; ID reads
 	 * ACK but return 0x0000 until the sensor finishes booting (~0.5-1s). */
 	while (sp2509_addr_scan[i] != 0xff) {
-		for (attempt = 0; attempt < 14; attempt++) {
+		for (attempt = 0; attempt < 3; attempt++) {
 			spin_lock(&imgsensor_drv_lock);
 			imgsensor.i2c_write_id = sp2509_addr_scan[i];
 			spin_unlock(&imgsensor_drv_lock);
@@ -576,7 +580,7 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 			       sp2509_addr_scan[i], attempt, sid);
 			if (sid == target)
 				return sp2509_addr_scan[i];
-			msleep(350);
+			msleep(150);
 		}
 		i++;
 	}
