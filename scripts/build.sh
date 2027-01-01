@@ -97,12 +97,12 @@ for s in \
     patch_battery_ocv.py patch_battery_ever100.py patch_battery_rtc.py \
     patch_battery_temp_scale.py patch_battery_aging_helpers.py \
     patch_cv_4350.py patch_ever100_fullfix.py patch_bt_h4_merge.py \
-    patch_battery_meter_reset.py patch_vindpm.py patch_dod_debug.py patch_fg_current_debug.py ocv_data.py \
+    patch_battery_meter_reset.py patch_vindpm.py ocv_data.py \
     patch_boe_lcm.py patch_kpd_hall.py \
     patch_cm36686_i2c.py patch_cm36686_dts.py \
     patch_alsps_eint.py patch_alsps_ap3220.py patch_alsps_abs.py \
     patch_accdet_evsw.py patch_audio_extpa.py patch_accdet_mic_debounce.py patch_cappu_kpoc.py patch_offline_charge.py \
-    patch_vcodec_irq.py patch_vcodec_clk.py patch_bt_bluez.py \
+    patch_vcodec_irq.py patch_vcodec_clk.py \
     patch_camera.py \
     patch_ramdisk.py \
     bootimg.py
@@ -730,15 +730,6 @@ else
     warn "scripts/patch_cv_4350.py 不存在 —— CV 仍为 4.2V"
 fi
 
-# ★ 临时诊断：FGADC电流raw值日志（2026-12-15，查27倍差异根因）
-#   打印 PMIC 0x628 (FG_CURRENT_OUT) 原始值，验证raw是否本身偏大。
-if [ -f "$ROOT/scripts/patch_fg_current_debug.py" ]; then
-    echo "--- FG电流raw日志（临时，查27倍差异）---"
-    "$PY" "$ROOT/scripts/patch_fg_current_debug.py" . || die "FG电流日志补丁失败"
-else
-    warn "scripts/patch_fg_current_debug.py 不存在"
-fi
-
 # ★★ 修复满电卡82%根因：恢复原厂 battery_meter_reset（2026-12-15）
 #   移植树该函数体被注释成空 return 0，满电不清 columb/DOD → 卡82%。
 #   原厂 3.18.35 @0x77eebc 满电时清零 columb + 设 DOD0/DOD1=100-ui。
@@ -758,17 +749,6 @@ if [ -f "$ROOT/scripts/patch_vindpm.py" ]; then
     "$PY" "$ROOT/scripts/patch_vindpm.py" . || die "VINDPM补丁失败"
 else
     warn "scripts/patch_vindpm.py 不存在 —— 电脑USB仍100mA"
-fi
-
-# ★ 临时诊断：DOD 计算全参数日志（2026-12-14，抓完82%数据后删除）
-#   在 fgauge_update_dod 里加 KERN_ERR 日志，绕过 console 过滤。
-#   抓满电卡顿那一刻的 dod1/columb/DOD0/cap/aging/capH/tune/chg/cap_by_v/ui。
-#   只加日志不改算法，安全可逆。数据到手后整块删除即可。
-if [ -f "$ROOT/scripts/patch_dod_debug.py" ]; then
-    echo "--- DOD 诊断日志（临时，抓82%数据）---"
-    "$PY" "$ROOT/scripts/patch_dod_debug.py" . || die "DOD 诊断日志补丁失败"
-else
-    warn "scripts/patch_dod_debug.py 不存在 —— 无法抓DOD参数"
 fi
 
 # ★ 电池容量（Qmax）配错：本机 7200mAh，内核按 4000mAh 累积库仑计。
@@ -1026,23 +1006,6 @@ if [ -f "$ROOT/scripts/patch_bt_h4_merge.py" ]; then
     "$PY" "$ROOT/scripts/patch_bt_h4_merge.py" . || die "BT H4 合并补丁失败"
 else
     warn "scripts/patch_bt_h4_merge.py 不存在 —— BT H4 分包 ASSERT 仍会复现"
-fi
-
-# ---- 蓝牙 bluez 补丁：已关闭（默认不执行）----
-# 背景：曾把 stp_chrdev_bt.c 的 BT_open() 里 set_bluez(0) 改成 1，想让 STP 输出
-#       标准 H4 帧给 AOSP 的 H4Protocol 读。实测 bluez=0/1 两种模式都失败，最终确认
-#       真正卡点在内核 WMT 层 mtk_wcn_wmt_func_off(BT) 返回 FALSE（触发 HW RST 死循环），
-#       与 STP 帧格式无关。详见 docs/蓝牙调查全记录.md。
-# 恢复方式：设环境变量 S3PRO_BT_BLUEZ=1 重新开启。
-if [ "${S3PRO_BT_BLUEZ:-0}" = "1" ]; then
-    if [ -f "$ROOT/scripts/patch_bt_bluez.py" ]; then
-        echo "--- 蓝牙 STP 切 BlueZ/H4 模式 ---"
-        "$PY" "$ROOT/scripts/patch_bt_bluez.py" . || die "BT BlueZ 补丁失败"
-    else
-        warn "scripts/patch_bt_bluez.py 不存在 —— 蓝牙仍是 MTK 私有帧模式"
-    fi
-else
-    echo "--- 蓝牙 bluez 补丁：已跳过（保持 MTK 私有帧模式 set_bluez(0)）---"
 fi
 
 # ★ 补丁生效性验证（防"脚本跑了但没改到"）

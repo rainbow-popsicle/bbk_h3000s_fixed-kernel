@@ -32,7 +32,7 @@ S3 Pro 原厂只给到 Android 7.0 内核。社区移植树能把这台机器带
 
 ## 修复记录
 
-`scripts/` 下现在有 40 个 `patch_*.py`，`scripts/build.sh` 会按各开关调用它们，绝大多数默认开。下面按子系统过一遍每一项在修什么。不是只修了某几个“核心问题”——这些加在一起，才是现在能用的状态。
+`scripts/` 下现在有 37 个 `patch_*.py`，`scripts/build.sh` 在编译前会调用它们。下面按子系统过一遍每一项在修什么。不是只修了某几个“核心问题”——这些加在一起，才是现在能用的状态。
 
 ### 屏幕
 
@@ -76,8 +76,6 @@ GT911 一颗芯片同时管触摸和三个实体触摸键。原树里按键通�
 | `patch_vindpm.py` | VINDPM 4.60V → 4.36V，修电脑 USB 口只能 100mA 充电 |
 | `patch_cappu_kpoc.py` | 从 cappu 移植关机充电支持：`/proc/cmdline` 改成打开时再取值，battery 探针时加 wake_lock |
 | `patch_offline_charge.py` | 修 boot ramdisk 的关机充电服务路径：`/sbin/healthd` → `/sbin/charger` |
-| `patch_fg_current_debug.py` | 诊断用：把 FGADC 电流的原始寄存器（0x628）等中间值打进日志，只加日志 |
-| `patch_dod_debug.py` | 诊断用：把 DOD 全参数打进日志，只加日志 |
 
 ### 光感、距离和加速度计
 
@@ -140,7 +138,7 @@ GT911 一颗芯片同时管触摸和三个实体触摸键。原树里按键通�
 
 ### 蓝牙
 
-8.1 的 HIDL HAL 在 H4 模式下会把一条 HCI 命令拆成两次 `write`，MT6630 的 STP 固件收到两个残缺包就 ASSERT、复位、HCI 超时，然后无限重启。`patch_bt_h4_merge.py` 在 `BT_write` 里把被拆开的包重新拼起来，现在默认的 MTK 私有帧模式就能正常用蓝牙。`patch_bt_bluez.py` 是当时把 STP 切到 BlueZ/H4 的实验，默认不启用，只有 `S3PRO_BT_BLUEZ=1` 时才编进去。
+8.1 的 HIDL HAL 在 H4 模式下会把一条 HCI 命令拆成两次 `write`，MT6630 的 STP 固件收到两个残缺包就 ASSERT、复位、HCI 超时，然后无限重启。`patch_bt_h4_merge.py` 在 `BT_write` 里把被拆开的包重新拼起来，现在默认的 MTK 私有帧模式就能正常用蓝牙。
 
 ### Binder 和 ramdisk
 
@@ -203,7 +201,7 @@ python scripts/pack_systemfix.py --pack    # 生成 out/s3pro-systemfix.zip
 本仓库新增的主要是这些：
 
 - 编译期补丁体系 `scripts/build.sh` + `kernel-patches/`，把硬件修复都做成可复现的源码补丁，不替换现成 boot.img。
-- 40 个内核补丁脚本，以及 `systemfix/` 里的系统库 / HAL 配套。
+- 37 个内核补丁脚本，以及 `systemfix/` 里的系统库 / HAL 配套。
 - `docs/` 里的调查记录：蓝牙、视频硬解、自动亮度、屏幕、显示、电池等，什么可行、什么不可行、为什么，都在里面。
 
 如果你也在折腾 MT8173 / H3000S 或类似的 MTK 老设备，欢迎提 Issue 或 PR：发现补丁有误，请附 `dmesg`；有新硬件适配，PR 到 `kernel-patches/`；有其它机型或固件的适配经验也可以来聊。
