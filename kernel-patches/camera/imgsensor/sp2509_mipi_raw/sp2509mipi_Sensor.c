@@ -214,7 +214,7 @@ static void set_dummy(void)
 
 }    /*    set_dummy  */
 
-static kal_uint32 return_sensor_id(void)
+static kal_uint32 __maybe_unused return_sensor_id(void)
 {
        write_cmos_sensor(0xfd, 0x00);
 	return ((read_cmos_sensor(0x02) << 8) | read_cmos_sensor(0x03));
@@ -576,8 +576,6 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 
 static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 {
-    kal_uint8 i = 0;
-    kal_uint8 retry = 2;
     //sensor have two i2c address 0x6c 0x6d & 0x21 0x20, we should detect the module used i2c address
     {
         kal_uint16 found = sp2509_find_write_id(imgsensor_info.sensor_id);
@@ -615,8 +613,6 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 *************************************************************************/
 static kal_uint32 open(void)
 {
-    kal_uint8 i = 0;
-    kal_uint8 retry = 2;
     kal_uint32 sensor_id = 0;
     LOG_1;
     LOG_2;
