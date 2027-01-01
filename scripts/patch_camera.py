@@ -206,6 +206,60 @@ EXPORT_SYMBOL(kd_cam_i2c_bus_debug_scan);"""
     print("  kd_sensorlist.c: added kd_cam_i2c_bus_debug_scan")
 
 
+
+def patch_kd_sensorlist_iread_debug(tree):
+    """S3PRO_CAMERA: instrument iReadRegI2C/iWriteRegI2C with bus/addr/ret logs."""
+    path = os.path.join(tree, "drivers/misc/mediatek/imgsensor/src/mt8173/kd_sensorlist.c")
+    text = read_file(path)
+    if "[gpw-iread]" in text:
+        print("  kd_sensorlist.c: iReadRegI2C debug already present")
+        return
+    old = """int iReadRegI2C(u8 *a_pSendData, u16 a_sizeSendData, u8 *a_pRecvData, u16 a_sizeRecvData,
+		u16 i2cId)
+{
+	int i4RetValue = 0;
+"""
+    new = old + """	pr_err("[gpw-iread] i2cId=0x%x bus=%d\\n", i2cId, gI2CBusNum);
+"""
+    assert old in text, "iReadRegI2C entry anchor not found"
+    text = text.replace(old, new, 1)
+    # log send/recv ret in the client2 branch (sub bus) of iReadRegI2C
+    old2 = """		i4RetValue = i2c_master_send(g_pstI2Cclient2, a_pSendData, a_sizeSendData);
+		if (i4RetValue != a_sizeSendData) {
+			PK_DBG("[CAMERA SENSOR] I2C send failed!!, Addr = 0x%x\\n", a_pSendData[0]);
+			return -1;
+		}
+
+		i4RetValue = i2c_master_recv(g_pstI2Cclient2, (char *)a_pRecvData, a_sizeRecvData);
+		if (i4RetValue != a_sizeRecvData) {
+			PK_DBG("[CAMERA SENSOR] I2C read failed!!\\n");
+			return -1;
+		}
+	}
+	return 0;
+}"""
+    new2 = """		i4RetValue = i2c_master_send(g_pstI2Cclient2, a_pSendData, a_sizeSendData);
+		pr_err("[gpw-iread] S send=%d\\n", i4RetValue);
+		if (i4RetValue != a_sizeSendData) {
+			pr_err("[gpw-iread] S SEND FAILED, Addr = 0x%x\\n", a_pSendData[0]);
+			return -1;
+		}
+
+		i4RetValue = i2c_master_recv(g_pstI2Cclient2, (char *)a_pRecvData, a_sizeRecvData);
+		pr_err("[gpw-iread] S recv=%d data=%02x\\n", i4RetValue, a_pRecvData[0]);
+		if (i4RetValue != a_sizeRecvData) {
+			pr_err("[gpw-iread] S RECV FAILED\\n");
+			return -1;
+		}
+	}
+	return 0;
+}"""
+    assert old2 in text, "client2 branch anchor not found"
+    text = text.replace(old2, new2, 1)
+    write_file(path, text)
+    print("  kd_sensorlist.c: iReadRegI2C debug added")
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     dry = "--dry-run" in sys.argv
@@ -270,6 +324,7 @@ def main():
                     os.path.join(chw_dst, "kd_camera_hw.h"))
     print("  copied imgsensor/src/mt8173/camera_hw/kd_camera_hw.h")
     patch_kd_sensorlist_rawscan(tree)
+    patch_kd_sensorlist_iread_debug(tree)
     # 2c) mt_cam.c：8.1 树里是 cappu 的传感器上电表/总线号（3/3），H3000S 必须换掉
     shutil.copyfile(os.path.join(src, "mt_cam_h3000s.c"), os.path.join(chw_dst, "mt_cam.c"))
     print("  replaced imgsensor/src/mt8173/camera_hw/mt_cam.c (H3000S power sequences, i2c 4/7)")
