@@ -95,6 +95,17 @@ python scripts/pack_systemfix.py --pack
 
 依赖内核侧 `ql_voice` + QLSPI 中断确认修复（`OPT_DIS_CLR_INT_STS` 取消、`clear_intr_sts_s3()` 恢复、threaded IRQ），见 `HANDOFF_QLVOICE_MIC.md` 与 `work/ql_mic_reports/`。
 
+## WebView 系统化为系统 app（2027-01-01）
+
+- 设备路径：`/system/app/webview/webview.apk`（644 root:root，`com.google.android.webview` 131.0.6778.200，237775323B，MD5 `d0eddcef2f76e8d9dbabcf9a6eb37e4c`）；对齐小米平板3 cappu LOS 15.1 参考 ROM 的 `/system/app/webview/webview.apk` 布局。
+- 所需库（均已在 `/system`，**不能放 `/vendor`**，Android 8.1 VNDK 禁止 framework 加载 vendor 非 SP-HAL 库）：
+  - `/system/lib/libwebviewchromium_loader.so`、`/system/lib64/libwebviewchromium_loader.so`（framework 地址预留 + RELRO）
+  - `/system/lib/libwebviewchromium_plat_support.so`、`/system/lib64/libwebviewchromium_plat_support.so`（provider glue 层）
+  - `libwebviewchromium.so`（32/64 两套）内嵌在 APK `lib/armeabi-v7a/` 与 `lib/arm64-v8a/`，`extractNativeLibs=false` 直接从 APK 加载；RELRO 由 `shared_relro` 域生成于 `/data/misc/shared_relro/`。
+  - `/system/etc/permissions/android.software.webview.xml` 已存在。
+- manifest 行：`644 237775323 d0eddcef2f76e8d9dbabcf9a6eb37e4c app/webview/webview.apk`。
+- **仓库限制**：APK 237,775,323 B 超过 GitHub Git Data API 100MB blob 上限，因此该 APK 未提交进 git 树，远端 `manifest.txt` 也未加入此行（保证远端树 `--verify` 仍通过）；本地 `systemfix/files/app/webview/webview.apk` 与本地 `manifest.txt` 已包含它，`out/s3pro-systemfix.zip`（111.2MB）自检通过。重刷 ROM 后从设备旧 `/data/app/com.google.android.webview-*/base.apk` 或参考 ROM 提取同 MD5 APK 放回 `systemfix/files/app/webview/webview.apk` 并追加该 manifest 行即可。详见 `work/webview/ANALYSIS_WEBVIEW_SYSTEM.md`。
+
 ## SensorService 偶发 poll 错误防崩溃补丁（2027-01-01）
 
 `lib64/libsensorservice.so`：把 `SensorService::threadLoop` @`0x1e380` 的 `bl abort@plt` 改为 `b 0x1dc84`（跳回 poll 循环）。MTK 传感器 HAL 在 wake pipe 被信号打断时会返回 `-EINTR`，Android 8.1 原生 SensorService 会因此 abort 整个 system_server（哔哩哔哩等 App 启动订阅传感器时触发）；此补丁让它只记录错误并重试，传感器与相机功能不变。详见 `work/camera_reports/REPORT_BILIBILI_SENSOR_CRASH_FIX.md`。
