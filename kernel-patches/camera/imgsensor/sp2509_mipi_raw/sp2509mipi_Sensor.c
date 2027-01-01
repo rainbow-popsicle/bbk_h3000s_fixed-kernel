@@ -562,19 +562,22 @@ static kal_uint16 sp2509_find_write_id(kal_uint32 target)
 {
 	kal_uint16 i = 0;
 	kal_uint32 sid = 0;
-	/* SP2509 (SuperPix) MCU needs boot time after power-on/reset; reads
-	 * before that return 0x0000 even though the chip ACKs. */
-	msleep(100);
+	int attempt;
+	/* SP2509 (SuperPix) MCU needs boot time after power-on/reset; ID reads
+	 * ACK but return 0x0000 until the sensor finishes booting (~0.5-1s). */
 	while (sp2509_addr_scan[i] != 0xff) {
-		spin_lock(&imgsensor_drv_lock);
-		imgsensor.i2c_write_id = sp2509_addr_scan[i];
-		spin_unlock(&imgsensor_drv_lock);
-		write_cmos_sensor(0xfd, 0x00);
-		sid = ((read_cmos_sensor(0x02) << 8) | read_cmos_sensor(0x03));
-		pr_err(PFX "[gpw-scan] write_id 0x%x -> id 0x%x\n", sp2509_addr_scan[i], sid);
-		if (sid == target)
-			return sp2509_addr_scan[i];
-		msleep(50);
+		for (attempt = 0; attempt < 8; attempt++) {
+			spin_lock(&imgsensor_drv_lock);
+			imgsensor.i2c_write_id = sp2509_addr_scan[i];
+			spin_unlock(&imgsensor_drv_lock);
+			write_cmos_sensor(0xfd, 0x00);
+			sid = ((read_cmos_sensor(0x02) << 8) | read_cmos_sensor(0x03));
+			pr_err(PFX "[gpw-scan] write_id 0x%x attempt %d -> id 0x%x\n",
+			       sp2509_addr_scan[i], attempt, sid);
+			if (sid == target)
+				return sp2509_addr_scan[i];
+			msleep(200);
+		}
 		i++;
 	}
 	return 0;
