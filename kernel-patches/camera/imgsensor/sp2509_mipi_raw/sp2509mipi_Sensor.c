@@ -176,10 +176,9 @@ static SENSOR_WINSIZE_INFO_STRUCT imgsensor_winsize_info[5]=
 static kal_uint16 read_cmos_sensor(kal_uint32 addr)
 {
     kal_uint16 get_byte=0;
+    char pu_send_cmd[1] = {(char)(addr & 0xFF)};
 
     kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
-
-    char pu_send_cmd[1] = {(char)(addr & 0xFF)};
     iReadRegI2C(pu_send_cmd, 1, (u8*)&get_byte, 1, imgsensor.i2c_write_id);
 
     return get_byte;
