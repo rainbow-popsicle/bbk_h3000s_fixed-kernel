@@ -210,7 +210,7 @@ EXPORT_SYMBOL(kd_cam_i2c_bus_debug_scan);"""
 def patch_kd_sensorlist_iread_debug(tree):
     """S3PRO_CAMERA: instrument iReadRegI2C/iWriteRegI2C with bus/addr/ret logs."""
     path = os.path.join(tree, "drivers/misc/mediatek/imgsensor/src/mt8173/kd_sensorlist.c")
-    text = read_file(path)
+    text = read_text(path)
     if "[gpw-iread]" in text:
         print("  kd_sensorlist.c: iReadRegI2C debug already present")
         return
