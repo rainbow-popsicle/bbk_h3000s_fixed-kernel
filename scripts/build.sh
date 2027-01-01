@@ -570,6 +570,12 @@ if [ "${BOE_LCM:-1}" = "1" ] && [ -f "$ROOT/scripts/patch_boe_lcm.py" ]; then
     # 真源码里已内置两套表：lcm_init_gpio0_setting(23项) / lcm_init_gpio1_setting(109项)，
     # 运行时按 vendor_id / GPIO_LCD_ID 选择；旧 table23/兜底补丁已删除。
     "$PY" "$ROOT/scripts/patch_boe_lcm.py" . || die "BOE 屏驱补丁失败"
+    # 开机第一屏花屏：CMDQ trigger loop 必须在 LCM 初始化完成后才启动，
+    # 否则 RDMA0 在 panel 未就绪时推帧导致 up to 67 次 underflow。
+    if [ -f "$ROOT/scripts/patch_display_boot_flicker.py" ]; then
+        echo "--- 修复开机第一屏 RDMA0 underflow 花屏（推迟 CMDQ trigger loop）---"
+        "$PY" "$ROOT/scripts/patch_display_boot_flicker.py" . || die "开机花屏时序补丁失败"
+    fi
 else
     echo "跳过 BOE 屏驱安装（BOE_LCM=${BOE_LCM:-1}）"
 fi
