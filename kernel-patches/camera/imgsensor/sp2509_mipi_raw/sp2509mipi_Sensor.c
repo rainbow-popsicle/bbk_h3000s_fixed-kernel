@@ -175,9 +175,9 @@ static SENSOR_WINSIZE_INFO_STRUCT imgsensor_winsize_info[5]=
 
 static kal_uint16 read_cmos_sensor(kal_uint32 addr)
 {
-    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
-    
     kal_uint16 get_byte=0;
+
+    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
 
     char pu_send_cmd[1] = {(char)(addr & 0xFF)};
     iReadRegI2C(pu_send_cmd, 1, (u8*)&get_byte, 1, imgsensor.i2c_write_id);
@@ -187,16 +187,16 @@ static kal_uint16 read_cmos_sensor(kal_uint32 addr)
 
 static void write_cmos_sensor(kal_uint32 addr, kal_uint32 para)
 {
-    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
-        
     char pu_send_cmd[2] = {(char)(addr & 0xFF), (char)(para & 0xFF)};
+
+    kdSetI2CSpeed(imgsensor_info.i2c_speed); // Add this func to set i2c speed by each sensor
     iWriteRegI2C(pu_send_cmd, 2, imgsensor.i2c_write_id);
 }
 
 
 static kal_uint16 read_cmos_sensor0(kal_uint32 addr)
 {
-
+    return 0;
 }
 
 static void write_cmos_sensor0(kal_uint32 addr, kal_uint32 para)
@@ -285,7 +285,7 @@ static void set_shutter(kal_uint16 shutter)
     write_shutter(shutter);
 }
 
-static kal_uint16 gain2reg(const kal_uint16 gain)
+static inline kal_uint16 gain2reg(const kal_uint16 gain)
 {
     kal_uint16 reg_gain = 0x0000;
 
