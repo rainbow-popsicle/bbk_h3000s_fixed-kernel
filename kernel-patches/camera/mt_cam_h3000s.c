@@ -205,10 +205,6 @@ BOOL hwpowerdown(PowerInformation pwInfo, char *mode_name)
 
 
 
-/* S3PRO_CAMERA bring-up diagnostics (kd_sensorlist.c, built-in link) */
-extern void kd_cam_i2c_bus_debug_scan(int socket);
-extern int iReadRegI2C(u8 *a_pSendData, u16 a_sizeSendData, u8 *a_pRecvData,
-		       u16 a_sizeRecvData, u16 i2cId);
 
 int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 						char *currSensorName, BOOL On, char *mode_name)
@@ -249,17 +245,6 @@ int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 						return -EIO;
 					}
 				}
-				/* S3PRO_CAMERA: raw bus scan, then a framework-path probe (goes
-				 * through iReadRegI2C, same as the sensor drivers) so we can
-				 * compare direct-client access vs the driver read path. */
-				kd_cam_i2c_bus_debug_scan(pinSetIdx == 0 ? 1 : 2);
-				{
-					u8 cmd = 0x02;
-					u8 val = 0;
-					int ret2 = iReadRegI2C(&cmd, 1, &val, 1, 0x7a);
-					pr_err("[gpw-i2cscan][%c] framework reg02@0x7a ret=%d val=%02x\n",
-					       pinSetIdx == 0 ? 'M' : 'S', ret2, val);
-				}
 				return 0;
 			}
 		}
@@ -279,6 +264,8 @@ int kdCISModulePowerOn(CAMERA_DUAL_CAMERA_SENSOR_ENUM SensorIdx,
 							mdelay(PowerOnList.PowerSeq[pwListIdx].PowerInfo[pwIdx - 1].Delay);
 					}
 				}
+				/* S3PRO_CAMERA: clean off-gap so sensor boot MCUs (SP2509) reset */
+				msleep(200);
 				return 0;
 			}
 		}
