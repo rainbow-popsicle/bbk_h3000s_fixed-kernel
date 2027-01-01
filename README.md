@@ -230,11 +230,10 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| **蓝牙** | ❌ 未修复 | 卡在内核 WMT 层：`mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)` 返回 FALSE，触发硬件复位死循环。要看 MT6630 芯片层资料，详见 `docs/蓝牙调查全记录.md` |
 | **摄像头 CAM_CAL** | ⚠️ 能用，校准未通 | 前后双摄出图正常；CAM_CAL/EEPROM 的模组校准数据读不出来（`ERR_NO_SHADING`），只影响 AWB / shading 的微调 |
 | **通话降噪** | ⚠️ 未启用 | `audio_effects.conf` 里的 AEC/NS/AGC 还留着注释：启用会在 Android 8.1 的 `AudioPolicyEffects` 里空指针崩溃。和录音本身无关 |
 
-屏幕上电和开机首屏的问题已经解决，别再看旧的“屏初始化不可行 / skip_teardown 兜底”结论了：现在用的是原厂 nt35523 LCM 真驱动（旧兜底已经删掉），首屏 RDMA0 underflow 由 `patch_display_boot_flicker.py` 修掉，两次冷启动实测都是 0 次。视频硬解补上 vcodec 时钟/中断和 OMX 库后也正常。
+屏幕上电和开机首屏的问题已经解决，别再看旧的“屏初始化不可行 / skip_teardown 兜底”结论了：现在用的是原厂 nt35523 LCM 真驱动（旧兜底已经删掉），首屏 RDMA0 underflow 由 `patch_display_boot_flicker.py` 修掉，两次冷启动实测都是 0 次。视频硬解补上 vcodec 时钟/中断和 OMX 库后也正常，蓝牙也可以正常用。
 
 ---
 
@@ -264,7 +263,7 @@ patch_sensors.py        # LIS3DH 注册 + 上报通道
 
 - 发现补丁有误 → 提 Issue，附内核日志（`dmesg`）
 - 有新硬件适配 → PR 到 `kernel-patches/`，每个补丁一个脚本
-- 蓝牙有进展（尤其是 MT6630 的 WMT 协议）→ 非常欢迎，这是目前唯一的大坑
+- 有其它机型或固件的适配经验 → 也欢迎提 Issue / PR
 
 ---
 
