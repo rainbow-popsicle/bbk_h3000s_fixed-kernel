@@ -137,7 +137,7 @@ def patch_kd_sensorlist_rawscan(tree):
         return
     anchor = "static struct i2c_client *g_pstI2Cclient2;"
     assert anchor in text, "kd_sensorlist.c: g_pstI2Cclient2 anchor not found"
-    block = anchor + """
+    block = anchor + r"""
 
 /* S3PRO_CAMERA: raw i2c bus scan (bring-up diagnostics).
  * Sweeps 0x08-0x77 and logs ACK status + raw data. socket: 1=main, 2=sub. */
@@ -153,15 +153,51 @@ void kd_cam_i2c_bus_debug_scan(int socket)
 		return;
 	for (a = 0x08; a <= 0x77; a++) {
 		cli->addr = a;
-		ret = i2c_master_send(cli, "\\x00", 1);
+		ret = i2c_master_send(cli, "\x00", 1);
 		if (ret < 0) {
-			pr_err("[gpw-i2cscan][%c] 0x%02x NACK send=%d\\n", tag, a, ret);
+			pr_err("[gpw-i2cscan][%c] 0x%02x NACK send=%d\n", tag, a, ret);
 			continue;
 		}
 		buf[0] = 0; buf[1] = 0;
 		ret = i2c_master_recv(cli, buf, 2);
-		pr_err("[gpw-i2cscan][%c] 0x%02x ACK recv=%d data %02x%02x\\n",
+		pr_err("[gpw-i2cscan][%c] 0x%02x ACK recv=%d data %02x%02x\n",
 		       tag, a, ret, buf[0], buf[1]);
+	}
+	/* deep dump: the only ACKing device on the sub bus (addr 0x3d) */
+	if (socket == 2) {
+		u8 reg, v;
+		u8 w[2];
+
+		cli->addr = 0x3d;
+		pr_err("[gpw-i2cscan][S] deep dump 0x3d regs 0x00-0x1f:/n");
+		for (reg = 0x00; ; reg++) {
+			ret = i2c_master_send(cli, &reg, 1);
+			if (ret < 0) {
+				pr_err("[gpw-i2cscan][S] 0x3d reg %02x: ptr NACK\n", reg);
+			} else {
+				v = 0;
+				ret = i2c_master_recv(cli, &v, 1);
+				pr_err("[gpw-i2cscan][S] 0x3d reg %02x = %02x (recv=%d)\n",
+				       reg, v, ret);
+			}
+			if (reg == 0x1f)
+				break;
+		}
+		/* SP2509 protocol: bank select 0xfd=0x00 then read 0x00-0x0f */
+		w[0] = 0xfd; w[1] = 0x00;
+		ret = i2c_master_send(cli, w, 2);
+		pr_err("[gpw-i2cscan][S] 0x3d bank wr ret=%d\n", ret);
+		for (reg = 0x00; ; reg++) {
+			ret = i2c_master_send(cli, &reg, 1);
+			if (ret >= 0) {
+				v = 0;
+				ret = i2c_master_recv(cli, &v, 1);
+				pr_err("[gpw-i2cscan][S] 0x3d bank0 reg %02x = %02x\n",
+				       reg, v);
+			}
+			if (reg == 0x0f)
+				break;
+		}
 	}
 	cli->addr = saved;
 }

@@ -137,8 +137,9 @@ BOOL hwpoweron(PowerInformation pwInfo, char *mode_name)
 			PK_INF("Sensor MCLK1 On");
 			ISP_MCLK1_EN(TRUE);
 		} else if (pinSetIdx == 1)	{
-			PK_INF("Sensor MCLK2 On");
+			PK_INF("Sensor MCLK2 On (also MCLK1 for shared-clock wiring test)");
 			ISP_MCLK2_EN(TRUE);
+			ISP_MCLK1_EN(TRUE);
 		}
 	}
 	break;
